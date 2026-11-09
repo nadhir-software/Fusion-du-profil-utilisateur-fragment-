@@ -13,7 +13,7 @@ from typing import Any, Sequence
 
 from evaluation.baselines import FederatedConfig
 from evaluation.metrics.privacy_metrics import privacy_utility_ratio
-from evaluation.metrics.reco_metrics import ndcg_at_k
+from evaluation.metrics.profile_metrics import profile_quality
 from evaluation.mlflow_tracker import MLflowTracker
 
 
@@ -43,7 +43,9 @@ class Exp05DifferentialPrivacy:
                     fed_cfg={"algorithm": "fedavg", "dp_noise_sigma": sigma}
                 )
                 profile = config.run_pipeline(self.platform_texts, self.user_hash)
-                utility = ndcg_at_k(profile.get("interests", []), self.holdout, k=10)
+                quality = profile_quality(profile, self.holdout)
+                # utilité = NDCG@10 souple (profil généré en langage naturel)
+                utility = quality["soft_ndcg_at_10"]
                 ratio = privacy_utility_ratio(utility, sigma) if sigma > 0 else None
 
                 self.tracker.log_params({"dp_sigma": sigma})
@@ -52,5 +54,9 @@ class Exp05DifferentialPrivacy:
                     logged["privacy_utility_ratio"] = ratio
                 self.tracker.log_metrics(logged)
 
-                results[sigma] = {"utility_ndcg_at_10": utility, "ratio": ratio}
+                results[sigma] = {
+                    **quality,
+                    "utility_ndcg_at_10": utility,
+                    "ratio": ratio,
+                }
         return results

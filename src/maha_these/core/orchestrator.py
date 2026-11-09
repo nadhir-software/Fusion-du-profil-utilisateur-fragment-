@@ -67,6 +67,7 @@ class OrchestrationAgent(BaseAgent):
                     platform: data.get("user_hash") for platform, data in buf.items()
                 },
             }
-            # TODO(Phase 1/2): enchaîner ici prétraitement -> fragments ->
-            #   entraînement local (Δθ) -> agrégation, tant que `buf` est vivant.
+            # La chaîne complète (prétraitement -> fragments -> Δθ -> agrégation
+            # -> profil) est pilotée par ``FederatedProfilingPipeline``, qui
+            # réutilise ``collect`` ; ``run`` se limite à la collecte.
         return summary

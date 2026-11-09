@@ -15,9 +15,17 @@ Deux modes :
   métriques → MLflow → JSON) — les chiffres ne sont PAS scientifiques. Utile
   ici (sans GPU) et en CI pour prouver que la chaîne tient de bout en bout.
 
+Validation statistique : ``--n-per-persona N`` exécute les campagnes pour N
+utilisateurs synthétiques **par persona** (6 personas) puis résume chaque
+métrique (moyenne ± écart-type) et teste H1/H2/H3 par test de Wilcoxon apparié
+(``evaluation/statistics.py``).
+
 Exemples :
-    python scripts/run_all_experiments.py                 # smoke (wiring)
-    python scripts/run_all_experiments.py --mode real     # campagne GPU
+    python scripts/run_all_experiments.py                       # smoke (wiring)
+    python scripts/run_all_experiments.py --n-per-persona 2     # smoke, 12 users
+    python scripts/run_all_experiments.py --mode real           # campagne GPU
+    python scripts/run_all_experiments.py --mode real --n-per-persona 1 \
+        --base-model Qwen/Qwen2.5-0.5B-Instruct --only exp_01,exp_02
 """
 
 from __future__ import annotations
@@ -121,6 +129,24 @@ def prepare_data(seed: int, user: str):
     # vérité terrain (proxy) : mots-clés + subreddits du persona, minuscules
     holdout = [w.lower() for w in persona["keywords"] + persona["subreddits"]]
     return platform_texts, holdout, persona
+
+
+def pick_users(seed: int, n_per_persona: int) -> list[str]:
+    """Utilisateurs synthétiques couvrant chaque persona ``n_per_persona`` fois."""
+    from maha_these.data_generation.synthetic import PERSONAS, SyntheticDataGenerator
+
+    gen = SyntheticDataGenerator(seed)
+    counts = {p["name"]: 0 for p in PERSONAS}
+    users: list[str] = []
+    i = 0
+    while any(c < n_per_persona for c in counts.values()) and i < 10_000:
+        user = f"user_{i}"
+        name = gen.persona(user)["name"]
+        if counts[name] < n_per_persona:
+            counts[name] += 1
+            users.append(user)
+        i += 1
+    return users
 
 
 def build_catalog(persona_name: str):
@@ -249,13 +275,20 @@ def _print_summary(results: dict) -> None:
     print(json.dumps(results, ensure_ascii=False, indent=2, default=str))
 
 
-def save_results(results: dict, mode: str, seed: int) -> Path:
+def save_results(
+    results: dict,
+    mode: str,
+    seed: int,
+    per_user: dict | None = None,
+    extra: dict | None = None,
+) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     path = OUT_DIR / f"results_{mode}_{ts}.json"
     payload = {
         "mode": mode,
         "seed": seed,
+        **(extra or {}),
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "note": (
             "SMOKE = câblage seulement, chiffres non scientifiques"
@@ -264,6 +297,8 @@ def save_results(results: dict, mode: str, seed: int) -> Path:
         ),
         "results": results,
     }
+    if per_user is not None:
+        payload["per_user"] = per_user
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8"
     )
@@ -271,6 +306,12 @@ def save_results(results: dict, mode: str, seed: int) -> Path:
 
 
 def main() -> int:
+    # console Windows (cp1252) : forcer l'UTF-8 pour les symboles (≈, ±, …)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     parser = argparse.ArgumentParser(description="Runner des campagnes EXP-01..05.")
     parser.add_argument(
         "--mode",
@@ -280,6 +321,13 @@ def main() -> int:
     )
     parser.add_argument("--seed", type=int, default=42, help="graine reproductible")
     parser.add_argument("--user", default="user_0", help="utilisateur synthétique")
+    parser.add_argument(
+        "--n-per-persona",
+        type=int,
+        default=0,
+        help="N utilisateurs par persona (6 personas) + tests de Wilcoxon. "
+        "0 (défaut) = un seul utilisateur (--user).",
+    )
     parser.add_argument(
         "--no-mlflow", action="store_true", help="désactive MLflow (mode real)"
     )
@@ -293,6 +341,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--max-seq", type=int, default=256, help="longueur max de séquence (mode real)"
+    )
+    parser.add_argument(
+        "--max-steps",
+        type=int,
+        default=-1,
+        help="plafond de pas d'entraînement par fragment (validation rapide)",
     )
     parser.add_argument(
         "--only",
@@ -318,8 +372,20 @@ def main() -> int:
             "gradient_checkpointing": True,
             "load_in_4bit": True,
         }
+        if args.max_steps > 0:
+            baselines.RUNTIME_TRAINING_CFG["max_steps"] = args.max_steps
         if args.base_model:
             baselines.RUNTIME_TRAINING_CFG["base_model"] = args.base_model
+        if ai_stack_available():
+            import torch
+
+            if not torch.cuda.is_available():
+                # Pas de CUDA : LoRA classique fp32 (bitsandbytes 4-bit et fp16
+                # exigent un GPU). Lent — réservé aux petits modèles.
+                print("           [real] CUDA indisponible -> LoRA fp32 sur CPU")
+                baselines.RUNTIME_TRAINING_CFG.update(
+                    {"load_in_4bit": False, "fp16": False}
+                )
         print(f"           [real] training_cfg = {baselines.RUNTIME_TRAINING_CFG}")
 
     if args.mode == "real" and not ai_stack_available():
@@ -334,20 +400,51 @@ def main() -> int:
         )
         return 1
 
-    print(f"[run_all_experiments] mode={args.mode} seed={args.seed} user={args.user}")
-    platform_texts, holdout, persona = prepare_data(args.seed, args.user)
-    print(f"           persona = {persona['name']} · holdout = {len(holdout)} tokens")
+    users = (
+        pick_users(args.seed, args.n_per_persona)
+        if args.n_per_persona > 0
+        else [args.user]
+    )
+    print(
+        f"[run_all_experiments] mode={args.mode} seed={args.seed} "
+        f"users={len(users)}"
+    )
 
     if args.mode == "smoke":
         install_smoke_patches(None)
 
     tracker = _make_tracker(args.mode, use_mlflow=not args.no_mlflow)
-    results = run_campaigns(
-        platform_texts, holdout, persona, args.mode, tracker, only=only
-    )
+    per_user: dict = {}
+    for user in users:
+        platform_texts, holdout, persona = prepare_data(args.seed, user)
+        print(
+            f"\n== {user} · persona = {persona['name']} "
+            f"· holdout = {len(holdout)} tokens"
+        )
+        per_user[user] = run_campaigns(
+            platform_texts, holdout, persona, args.mode, tracker, only=only
+        )
 
-    _print_summary(results)
-    path = save_results(results, args.mode, args.seed)
+    from evaluation.statistics import evaluate_hypotheses, summarize
+
+    if len(users) == 1:
+        results = per_user[users[0]]
+        extra = {"users": users}
+        _print_summary(results)
+    else:
+        results = summarize(list(per_user.values()))
+        extra = {
+            "users": users,
+            "hypotheses": evaluate_hypotheses(list(per_user.values())),
+        }
+        _print_summary({"summary": results, "hypotheses": extra["hypotheses"]})
+    path = save_results(
+        results,
+        args.mode,
+        args.seed,
+        per_user=per_user if len(users) > 1 else None,
+        extra=extra,
+    )
     print(f"\n[ok] résumé écrit dans {path.relative_to(_REPO)}")
     if args.mode == "smoke":
         print(

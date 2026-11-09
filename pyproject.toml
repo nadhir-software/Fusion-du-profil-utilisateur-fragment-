@@ -4,10 +4,22 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "maha-these"
-version = "0.1.0"
-description = "Environnement Python pour data science et IA"
+version = "1.0.0"
+description = "Profilage utilisateur fédéré multi-plateformes (LLM + LoRA + FedAvg) et recommandation marketing préservant la confidentialité"
 readme = "README.md"
 requires-python = ">=3.11"
+license = {text = "Apache-2.0"}
+authors = [{name = "Maha Rammeh"}]
+keywords = ["federated-learning", "lora", "user-profiling", "recommendation", "privacy"]
+classifiers = [
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "License :: OSI Approved :: Apache Software License",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+[project.scripts]
+maha-these = "maha_these.cli:main"
 dependencies = [
   "numpy>=1.26,<3",
   "pandas>=2.2,<3",
@@ -101,3 +113,11 @@ target-version = "py311"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
+filterwarnings = [
+  # avertissements de dépendances tierces (hors périmètre du projet)
+  "ignore::DeprecationWarning:(transformers|peft|trl|datasets|torch).*",
+]
+
+[tool.coverage.run]
+source = ["maha_these", "evaluation"]
+omit = ["*/layer1_crawling/mcp_client.py"]

@@ -8,8 +8,9 @@ Figures produites (PNG 300 dpi + PDF vectoriel pour LaTeX) :
    sur profils synthétiques (RÉEL : Sentence-BERT).
 3. ``fig_architecture``       — diagramme des 5 couches + flux de données.
 4. ``fig_protocol``           — protocole expérimental (holdout, configs A/B/C).
-5. ``fig_exp_comparison``     — gabarit comparatif EXP-01 (valeurs d'EXEMPLE,
-   à remplir avec les résultats d'entraînement réels).
+5. ``fig_exp_comparison``     — comparatif EXP-01 lu depuis le dernier
+   ``reports/experiments/results_real_*.json`` (RÉEL) ; à défaut, gabarit
+   explicitement marqué EXEMPLE.
 6. ``fig_similarity_matrix``  — similarité inter-persona des profils (RÉEL).
 7. ``fig_fragments_quality``  — séparabilité vs nombre de sources (RÉEL).
    ⚠ Observation : sur données synthétiques, une source (Reddit) sature déjà la
@@ -381,31 +382,88 @@ def fig_protocol() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 5. Gabarit comparatif EXP-01 (valeurs d'EXEMPLE)
+# 5. Comparatif EXP-01 (résultats réels si disponibles, sinon EXEMPLE)
 # --------------------------------------------------------------------------- #
+EXP01_METRICS = {
+    "soft_precision_at_5": "Précision@5",
+    "soft_ndcg_at_10": "NDCG@10",
+    "holdout_recall_at_10": "Rappel@10",
+}
+EXP01_CONFIGS = {
+    "federated": "fédéré",
+    "centralized": "centralisé",
+    "mono_source": "mono-source",
+}
+
+
+def load_exp01_results() -> tuple[dict, dict, str] | None:
+    """Dernier ``results_real_*.json`` contenant EXP-01 (métriques souples).
+
+    Renvoie ``({config: [moyennes]}, {config: [écarts-types]}, légende)`` ou
+    ``None`` si aucune campagne réelle exploitable n'existe.
+    """
+    import json
+
+    exp_dir = Path(__file__).resolve().parents[1] / "reports" / "experiments"
+    for path in sorted(exp_dir.glob("results_real_*.json"), reverse=True):
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        exp01 = payload.get("results", {}).get("exp_01", {})
+        if not all(m in exp01.get(c, {}) for c in EXP01_CONFIGS for m in EXP01_METRICS):
+            continue  # ancien format (métriques exactes seules)
+        means, stds = {}, {}
+        for config, label in EXP01_CONFIGS.items():
+            values = [exp01[config][m] for m in EXP01_METRICS]
+            if isinstance(values[0], dict):  # résumé multi-utilisateurs
+                means[label] = [v["mean"] for v in values]
+                stds[label] = [v["std"] for v in values]
+                n = values[0]["n"]
+            else:
+                means[label] = values
+                stds[label] = [0.0] * len(values)
+                n = 1
+        caption = f"{path.name} · n = {n} utilisateur(s) · moyenne ± écart-type"
+        return means, stds, caption
+    return None
+
+
 def fig_exp_comparison() -> None:
     import matplotlib.pyplot as plt
     import numpy as np
 
-    metrics = ["Précision@5", "NDCG@10", "Cohérence-BERT"]
-    # ⚠️ Valeurs d'EXEMPLE (structure) — à remplacer par les résultats réels.
-    example = {
-        "fédéré": [0.71, 0.68, 0.82],
-        "centralisé": [0.74, 0.70, 0.84],
-        "mono-source": [0.55, 0.52, 0.69],
-    }
+    metrics = list(EXP01_METRICS.values())
+    loaded = load_exp01_results()
+    if loaded:
+        means, stds, caption = loaded
+        title = f"Comparaison fédéré vs centralisé vs mono-source (EXP-01)\n{caption}"
+    else:
+        # ⚠️ Valeurs d'EXEMPLE (structure) — aucune campagne réelle trouvée.
+        means = {
+            "fédéré": [0.71, 0.68, 0.62],
+            "centralisé": [0.74, 0.70, 0.64],
+            "mono-source": [0.55, 0.52, 0.41],
+        }
+        stds = {k: [0.0] * 3 for k in means}
+        title = (
+            "Comparaison fédéré vs centralisé vs mono-source (EXP-01)\n"
+            "⚠ valeurs d'EXEMPLE — lancer run_all_experiments.py --mode real"
+        )
     x = np.arange(len(metrics))
     w = 0.26
     fig, ax = plt.subplots(figsize=(7.6, 4.8))
-    for i, (config, vals) in enumerate(example.items()):
-        ax.bar(x + (i - 1) * w, vals, w, color=CONFIG_COLORS[config], label=config)
+    for i, (config, vals) in enumerate(means.items()):
+        ax.bar(
+            x + (i - 1) * w,
+            vals,
+            w,
+            yerr=stds[config],
+            capsize=3,
+            color=CONFIG_COLORS[config],
+            label=config,
+        )
     ax.set_xticks(x, metrics)
     ax.set_ylim(0, 1.0)
-    ax.set_ylabel("Score")
-    ax.set_title(
-        "Comparaison fédéré vs centralisé vs mono-source (EXP-01)\n"
-        "⚠ valeurs d'EXEMPLE — gabarit à remplir avec les résultats d'entraînement"
-    )
+    ax.set_ylabel("Score (correspondance lexicale souple)")
+    ax.set_title(title, fontsize=10)
     for spine in ("top", "right"):
         ax.spines[spine].set_visible(False)
     ax.legend(

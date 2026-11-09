@@ -2,7 +2,9 @@
 
 Méthodes (cf. diagramme « Secure Federated Aggregation ») :
 - ``fedavg``  : θ_global = Σ (nᵢ / N) · Δθᵢ (moyenne pondérée).
-- ``fedprox`` : FedAvg + terme proximal (pénalise la divergence).
+- ``fedprox`` : côté serveur, identique à FedAvg ; le terme proximal
+  (μ/2)·‖θ − θ_global‖² est appliqué **côté client** pendant l'entraînement
+  local (``TrainerAgent``, ``training_cfg["fedprox_mu"]``) — Li et al., 2020.
 - ``secure``  : agrégation sécurisée — masquage additif qui s'annule à la
   somme, de sorte que l'agrégateur ne voit jamais un Δθᵢ individuel.
 
@@ -30,7 +32,7 @@ class FederatedAggregator:
         self, method: Method = "fedavg", mu: float = 0.01, seed: int = 1234
     ) -> None:
         self.method = method
-        self.mu = mu  # coefficient proximal pour FedProx
+        self.mu = mu  # coefficient proximal FedProx (transmis aux clients)
         self.seed = seed  # graine du PRG des masques (Secure Aggregation)
 
     def aggregate(self, outputs: Iterable[TrainerOutput]) -> dict:
@@ -48,16 +50,12 @@ class FederatedAggregator:
 
         keys = outputs[0].lora_weights.keys()
         aggregated: dict = {}
+        # FedAvg et FedProx partagent la même règle serveur (moyenne pondérée) :
+        # le terme proximal de FedProx vit dans la perte locale des clients.
         for key in keys:
-            fedavg = sum(
+            aggregated[key] = sum(
                 (o.dataset_size / total) * o.lora_weights[key] for o in outputs
             )
-            if self.method == "fedprox":
-                import torch  # import paresseux (terme proximal)
-
-                prox = self.mu / 2 * torch.norm(fedavg) ** 2
-                fedavg = fedavg - prox
-            aggregated[key] = fedavg
         return aggregated
 
     def add_dp_noise(self, weights: dict, sigma: float = 0.1) -> dict:

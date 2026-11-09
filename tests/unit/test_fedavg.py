@@ -79,3 +79,21 @@ def test_secure_single_client_returns_its_weighted_value():
     )
     secure = FederatedAggregator(method="secure").aggregate([out])
     assert torch.allclose(secure["w"], torch.ones(8))
+
+
+def test_fedprox_server_rule_equals_fedavg():
+    """FedProx : le terme proximal vit côté client ; le serveur fait FedAvg."""
+    outputs = _sample_outputs()
+    fedavg = FederatedAggregator("fedavg").aggregate(outputs)
+    fedprox = FederatedAggregator("fedprox", mu=0.5).aggregate(outputs)
+    assert torch.allclose(fedavg["w"], fedprox["w"])
+
+
+def test_fedprox_client_term_matches_peft_names():
+    from maha_these.layer2_federated.trainer_agent import _match_global
+
+    ref = torch.ones(2)
+    global_weights = {"base_model.model.layers.0.q_proj.lora_A.weight": ref}
+    name = "base_model.model.layers.0.q_proj.lora_A.default.weight"
+    assert _match_global(name, global_weights) is ref
+    assert _match_global("other.weight", global_weights) is None

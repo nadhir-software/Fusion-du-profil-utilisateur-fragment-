@@ -139,7 +139,12 @@ class FederatedProfilingPipeline:
         self, theta_global: dict, user_hash: str, platforms: list[str]
     ) -> dict:
         model, tokenizer = self._load_global_model(theta_global)
-        return ProfileGenerator().generate(model, tokenizer, user_hash)
+        # sonde le modèle adapté avec les prompts des fragments entraînés
+        probe_prompts = [
+            SYSTEM_PROMPTS.get(PLATFORM_FRAGMENTS.get(p, (f"F_{p}", ""))[0], "")
+            for p in platforms
+        ]
+        return ProfileGenerator().generate(model, tokenizer, user_hash, probe_prompts)
 
     def _load_global_model(self, theta_global: dict):
         return load_global_model(theta_global, self.lora_cfg, self.training_cfg)

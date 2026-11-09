@@ -10,6 +10,7 @@ pour que le reste du package s'importe sans la pile IA installée.
 
 from __future__ import annotations
 
+import tempfile
 import time
 from typing import Any
 
@@ -42,20 +43,27 @@ class TrainerAgent(BaseAgent):
         from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
         # QLoRA : quantification 4-bit NF4 + double-quant (mémoire réduite,
-        # adapté aux petits GPU type 8 Go). Calcul en fp16.
-        bnb = BitsAndBytesConfig(
-            load_in_4bit=True,
-            bnb_4bit_quant_type="nf4",
-            bnb_4bit_compute_dtype=torch.float16,
-            bnb_4bit_use_double_quant=True,
-        )
+        # adapté aux petits GPU type 8 Go). Calcul en fp16. Désactivable
+        # (``load_in_4bit: false``) pour un LoRA classique, ex. sur CPU.
+        quantize = self.training_cfg.get("load_in_4bit", True)
+        bnb = None
+        if quantize:
+            bnb = BitsAndBytesConfig(
+                load_in_4bit=True,
+                bnb_4bit_quant_type="nf4",
+                bnb_4bit_compute_dtype=torch.float16,
+                bnb_4bit_use_double_quant=True,
+            )
         model = AutoModelForCausalLM.from_pretrained(
             self.base_model_name,
             quantization_config=bnb,
             device_map="auto",
         )
         model.config.use_cache = False  # requis avec gradient checkpointing
-        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True)
+        if quantize:
+            model = prepare_model_for_kbit_training(
+                model, use_gradient_checkpointing=True
+            )
         model = get_peft_model(model, LoRAConfigurator(self.lora_cfg).build())
         if global_weights:  # initialiser avec les poids globaux (θ_global)
             model.load_state_dict(global_weights, strict=False)
@@ -82,9 +90,13 @@ class TrainerAgent(BaseAgent):
             # batch["text"] est une liste de chaînes (map batché de trl)
             return [f"[INST] {system_prompt} [/INST] {t} " for t in batch["text"]]
 
+        # Répertoire de travail éphémère : aucun artefact d'entraînement ne
+        # subsiste sur disque (save_strategy="no" + suppression en fin de run).
+        workdir = tempfile.TemporaryDirectory(prefix=f"maha_{self.fragment_id}_")
         sft = SFTConfig(
-            output_dir=f"./tmp/{self.fragment_id}",
+            output_dir=workdir.name,
             num_train_epochs=tcfg.get("num_train_epochs", 1),
+            max_steps=tcfg.get("max_steps", -1),  # -1 = piloté par les epochs
             per_device_train_batch_size=tcfg.get("per_device_train_batch_size", 1),
             gradient_accumulation_steps=tcfg.get("gradient_accumulation_steps", 8),
             learning_rate=tcfg.get("learning_rate", 2e-4),
@@ -99,14 +111,23 @@ class TrainerAgent(BaseAgent):
             save_strategy="no",
             report_to=[],
         )
-        trainer = SFTTrainer(
+        mu = float(tcfg.get("fedprox_mu", 0.0))
+        trainer_cls = SFTTrainer
+        if mu > 0 and global_weights:
+            trainer_cls = _fedprox_trainer_cls(SFTTrainer)
+        trainer = trainer_cls(
             model=model,
             args=sft,
             train_dataset=local_dataset,
             tokenizer=tokenizer,
             formatting_func=formatting_func,
         )
-        trainer.train()
+        if trainer_cls is not SFTTrainer:
+            trainer.setup_proximal(global_weights, mu)
+        try:
+            trainer.train()
+        finally:
+            workdir.cleanup()
 
         log = trainer.state.log_history[-1] if trainer.state.log_history else {}
         # Δθ ramenés sur CPU pour que l'agrégation ne retienne pas la VRAM.
@@ -132,3 +153,48 @@ class TrainerAgent(BaseAgent):
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
         return output
+
+
+def _fedprox_trainer_cls(base_cls):
+    """Sous-classe de ``SFTTrainer`` ajoutant le terme proximal FedProx.
+
+    Perte locale : L(θ) + (μ/2)·Σ‖θ_k − θ_global,k‖² sur les seuls paramètres
+    LoRA entraînables (Li et al., 2020). Créée paresseusement (trl optionnel).
+    """
+
+    class FedProxTrainer(base_cls):
+        def setup_proximal(self, global_weights: dict, mu: float) -> None:
+            self._prox_mu = mu
+            self._prox_ref = {}
+            for name, param in self.model.named_parameters():
+                if not param.requires_grad:
+                    continue
+                ref = _match_global(name, global_weights)
+                if ref is not None:
+                    self._prox_ref[name] = ref.detach().to(param.device, param.dtype)
+
+        def compute_loss(self, model, inputs, return_outputs=False, **kwargs):
+            out = super().compute_loss(model, inputs, return_outputs, **kwargs)
+            loss, rest = (out[0], out[1:]) if return_outputs else (out, None)
+            prox = 0.0
+            for name, param in model.named_parameters():
+                ref = self._prox_ref.get(name)
+                if ref is not None:
+                    prox = prox + ((param - ref) ** 2).sum()
+            loss = loss + self._prox_mu / 2 * prox
+            return (loss, *rest) if return_outputs else loss
+
+    return FedProxTrainer
+
+
+def _match_global(param_name: str, global_weights: dict):
+    """Retrouve dans θ_global le tenseur d'un paramètre LoRA du modèle.
+
+    ``get_peft_model_state_dict`` retire le nom d'adaptateur (« .default ») :
+    on compare donc les noms normalisés.
+    """
+    normalized = param_name.replace(".default", "")
+    for key, value in global_weights.items():
+        if key.replace(".default", "") == normalized:
+            return value
+    return None

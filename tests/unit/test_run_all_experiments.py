@@ -66,3 +66,15 @@ def test_smoke_campaigns_wiring(monkeypatch):
 
 def test_ai_stack_check_returns_bool():
     assert isinstance(runner.ai_stack_available(), bool)
+
+
+def test_pick_users_covers_every_persona():
+    from collections import Counter
+
+    from maha_these.data_generation.synthetic import PERSONAS, SyntheticDataGenerator
+
+    users = runner.pick_users(seed=42, n_per_persona=2)
+    gen = SyntheticDataGenerator(42)
+    counts = Counter(gen.persona(u)["name"] for u in users)
+    assert len(users) == 2 * len(PERSONAS)
+    assert set(counts.values()) == {2}

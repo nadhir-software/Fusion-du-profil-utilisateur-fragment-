@@ -58,7 +58,7 @@ class BaselineConfig:
         if not outputs:
             return {"user_hash": user_hash, "interests": [], "error": "no_data"}
         theta = self._aggregate(outputs)
-        return self._generate(theta, user_hash)
+        return self._generate(theta, user_hash, [fid for fid, t in plan.items() if t])
 
     # -- hooks ML (import paresseux, surchargeables pour les tests) -------- #
     def _train(self, fragment_id: str, texts: list[str], user_hash: str):
@@ -85,11 +85,17 @@ class BaselineConfig:
             theta = aggregator.add_dp_noise(theta, sigma)
         return theta
 
-    def _generate(self, theta: dict, user_hash: str) -> dict:
+    def _generate(
+        self, theta: dict, user_hash: str, fragment_ids: list[str] | None = None
+    ) -> dict:
         tcfg = {**RUNTIME_TRAINING_CFG, **self.training_cfg}
         model, tokenizer = load_global_model(theta, self.lora_cfg, tcfg)
+        # mêmes prompts qu'à l'entraînement (F_central -> prompt générique)
+        probe_prompts = [SYSTEM_PROMPTS.get(fid, "") for fid in fragment_ids or []]
         try:
-            return ProfileGenerator().generate(model, tokenizer, user_hash)
+            return ProfileGenerator().generate(
+                model, tokenizer, user_hash, probe_prompts
+            )
         finally:
             # libère la VRAM entre deux configurations (petit GPU)
             import gc

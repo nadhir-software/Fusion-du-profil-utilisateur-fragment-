@@ -9,8 +9,7 @@ from __future__ import annotations
 from typing import Any, Sequence
 
 from evaluation.baselines import FederatedConfig
-from evaluation.metrics.profile_metrics import precision_at_k
-from evaluation.metrics.reco_metrics import ndcg_at_k
+from evaluation.metrics.profile_metrics import profile_quality
 from evaluation.mlflow_tracker import MLflowTracker
 from maha_these.layer2_federated.lora_config import DEFAULT_LORA_CFG
 
@@ -47,8 +46,4 @@ class Exp04LoraRank:
         return results
 
     def _metrics(self, profile: dict) -> dict[str, float]:
-        interests = profile.get("interests", [])
-        return {
-            "precision_at_5": precision_at_k(interests, self.holdout, k=5),
-            "ndcg_at_10": ndcg_at_k(interests, self.holdout, k=10),
-        }
+        return profile_quality(profile, self.holdout)

@@ -35,13 +35,23 @@ jobs:
           pip install -e ".[dev,crawl]"
 
       - name: Lint (ruff)
-        run: ruff check src evaluation tests
+        run: ruff check src evaluation scripts tests
 
       - name: Format check (black)
-        run: black --check src evaluation tests
+        run: black --check src evaluation scripts tests
 
       - name: Run tests
-        run: pytest -q --cov=maha_these --cov-report=term-missing
+        run: pytest -q --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Smoke campaign (EXP-01..05 wiring, 12 users + Wilcoxon)
+        run: python scripts/run_all_experiments.py --mode smoke --n-per-persona 2
+
+      - name: Upload coverage report
+        if: matrix.python-version == '3.11'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
 
   frontend:
     name: Build dashboard (React)
