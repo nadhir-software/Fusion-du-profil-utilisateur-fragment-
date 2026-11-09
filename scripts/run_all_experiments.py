@@ -343,6 +343,12 @@ def main() -> int:
         "--max-seq", type=int, default=256, help="longueur max de séquence (mode real)"
     )
     parser.add_argument(
+        "--grad-accum",
+        type=int,
+        default=8,
+        help="accumulation de gradient (batch effectif ; 1 = plus de pas sur CPU)",
+    )
+    parser.add_argument(
         "--max-steps",
         type=int,
         default=-1,
@@ -366,7 +372,7 @@ def main() -> int:
         baselines.RUNTIME_TRAINING_CFG = {
             "num_train_epochs": args.epochs,
             "per_device_train_batch_size": 1,
-            "gradient_accumulation_steps": 8,
+            "gradient_accumulation_steps": args.grad_accum,
             "max_seq_length": args.max_seq,
             "fp16": True,
             "gradient_checkpointing": True,

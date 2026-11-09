@@ -8,8 +8,8 @@ Génération en deux temps (le profil n'est dérivé QUE des poids, jamais des
 données brutes) :
 
 1. **Sondage** (``probe``) : le modèle adapté est interrogé avec les prompts
-   système des fragments — exactement le format vu à l'entraînement
-   (``[INST] prompt [/INST] …``). Les adaptateurs LoRA ayant appris à continuer
+   système des fragments — exactement le format vu à l'entraînement (gabarit
+   de chat du tokenizer, cf. ``prompt_format``). Les adaptateurs LoRA ayant appris à continuer
    ces prompts avec le comportement de l'utilisateur, les textes générés
    reflètent ce que θ_global a appris.
 2. **Synthèse** : ces observations générées sont fournies au LLM qui produit le
@@ -26,6 +26,9 @@ from collections import Counter
 from datetime import datetime, timezone
 from typing import Any, Sequence
 
+from maha_these.layer2_federated.prompt_format import format_instruction
+from maha_these.layer2_federated.system_prompts import PROMPT_DEFAULT
+
 SYSTEM_PROMPT = """Tu es expert en profilage utilisateur.
 À partir des patterns comportementaux appris sur plusieurs plateformes (forums,
 réseau professionnel, e-commerce), génère un profil unifié structuré couvrant :
@@ -39,12 +42,6 @@ JSON_TEMPLATE = (
     '"professional": {"sector": "", "skills": ["..."], "seniority": ""}, '
     '"consumption": {"preferred_categories": ["..."], "price_sensitivity": ""}, '
     '"marketing_segments": ["..."]}'
-)
-
-#: Prompt de sondage générique (fragment centralisé, sans prompt dédié).
-DEFAULT_PROBE_PROMPT = (
-    "Tu analyses l'activité en ligne d'un utilisateur. Apprends à repérer ses "
-    "centres d'intérêt, ses habitudes et son profil."
 )
 
 _FENCE_RE = re.compile(r"```(?:json)?", re.IGNORECASE)
@@ -81,7 +78,9 @@ class ProfileGenerator:
                 observations alimentent la synthèse (étape 2).
         """
         observations = self.probe(model, tokenizer, probe_prompts or [])
-        prompt = self._synthesis_prompt(user_hash, observations)
+        prompt = format_instruction(
+            tokenizer, self._synthesis_prompt(user_hash, observations)
+        )
         raw = self._complete(model, tokenizer, prompt, max_new_tokens=384)
         return self._parse(raw, user_hash, observations)
 
@@ -92,12 +91,13 @@ class ProfileGenerator:
         """Interroge le modèle adapté avec les prompts d'entraînement des fragments."""
         observations = []
         for prompt in prompts:
-            prompt = prompt or DEFAULT_PROBE_PROMPT
+            # même consigne ET même gabarit qu'à l'entraînement (TrainerAgent)
+            formatted = format_instruction(tokenizer, prompt or PROMPT_DEFAULT)
             for _ in range(self.n_probes):
                 text = self._complete(
                     model,
                     tokenizer,
-                    f"[INST] {prompt} [/INST]",
+                    formatted,
                     max_new_tokens=self.probe_tokens,
                     temperature=0.7,
                 )
@@ -106,7 +106,7 @@ class ProfileGenerator:
         return observations
 
     def _synthesis_prompt(self, user_hash: str, observations: Sequence[str]) -> str:
-        parts = [f"[INST] {self.system_prompt}"]
+        parts = [self.system_prompt]
         if observations:
             joined = "\n".join(f"- {o[:300]}" for o in observations)
             parts.append(
@@ -116,7 +116,7 @@ class ProfileGenerator:
         parts.append(
             f"Format attendu : {JSON_TEMPLATE}\n"
             "« interests » = 5 à 10 mots-clés courts, du plus au moins marqué.\n"
-            f"Génère le profil pour user:{user_hash} [/INST]"
+            f"Génère le profil pour user:{user_hash}"
         )
         return "\n".join(parts)
 

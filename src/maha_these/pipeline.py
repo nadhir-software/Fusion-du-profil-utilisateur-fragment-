@@ -160,6 +160,7 @@ def load_global_model(theta_global: dict, lora_cfg: dict, training_cfg: dict):
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
     from maha_these.layer2_federated.lora_config import LoRAConfigurator
+    from maha_these.layer2_federated.weights_exporter import WeightsExporter
 
     base = training_cfg.get("base_model", "mistralai/Mistral-7B-Instruct-v0.3")
     quant = None
@@ -177,7 +178,7 @@ def load_global_model(theta_global: dict, lora_cfg: dict, training_cfg: dict):
     )
     model = get_peft_model(model, LoRAConfigurator(lora_cfg).build())
     if theta_global:
-        model.load_state_dict(theta_global, strict=False)
+        WeightsExporter.apply(model, theta_global)
     tokenizer = AutoTokenizer.from_pretrained(base)
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token

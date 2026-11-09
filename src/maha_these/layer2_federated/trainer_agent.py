@@ -17,6 +17,9 @@ from typing import Any
 from maha_these.core.base_agent import BaseAgent
 from maha_these.core.data_models import TrainerOutput
 from .lora_config import DEFAULT_LORA_CFG, LoRAConfigurator
+from .prompt_format import format_instruction
+from .system_prompts import PROMPT_DEFAULT
+from .weights_exporter import WeightsExporter
 
 
 class TrainerAgent(BaseAgent):
@@ -32,7 +35,8 @@ class TrainerAgent(BaseAgent):
     ) -> None:
         self.fragment_id = fragment_id
         self.name = f"trainer_{fragment_id}"
-        self.system_prompt = system_prompt
+        # prompt vide -> prompt générique, identique à celui du sondage
+        self.system_prompt = system_prompt or PROMPT_DEFAULT
         self.lora_cfg = lora_cfg or dict(DEFAULT_LORA_CFG)
         self.base_model_name = base_model_name
         self.training_cfg = training_cfg or {}
@@ -66,7 +70,7 @@ class TrainerAgent(BaseAgent):
             )
         model = get_peft_model(model, LoRAConfigurator(self.lora_cfg).build())
         if global_weights:  # initialiser avec les poids globaux (θ_global)
-            model.load_state_dict(global_weights, strict=False)
+            WeightsExporter.apply(model, global_weights)
         return model
 
     def run(self, local_dataset, global_weights: dict | None = None) -> TrainerOutput:
@@ -88,7 +92,10 @@ class TrainerAgent(BaseAgent):
 
         def formatting_func(batch):
             # batch["text"] est une liste de chaînes (map batché de trl)
-            return [f"[INST] {system_prompt} [/INST] {t} " for t in batch["text"]]
+            # gabarit de chat du modèle (repli [INST]) — même format au sondage
+            return [
+                format_instruction(tokenizer, system_prompt, t) for t in batch["text"]
+            ]
 
         # Répertoire de travail éphémère : aucun artefact d'entraînement ne
         # subsiste sur disque (save_strategy="no" + suppression en fin de run).

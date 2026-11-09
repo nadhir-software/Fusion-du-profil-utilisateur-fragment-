@@ -25,6 +25,25 @@ class WeightsExporter:
         return get_peft_model_state_dict(model)
 
     @staticmethod
+    def apply(model, weights: dict[str, Any]) -> None:
+        """Charge des Δθ / θ_global dans un modèle PEFT — symétrique d'``extract``.
+
+        ``get_peft_model_state_dict`` retire le nom d'adaptateur (« .default »)
+        des clés : un ``model.load_state_dict(..., strict=False)`` les ignorerait
+        donc TOUTES en silence. ``set_peft_model_state_dict`` réinsère le nom
+        d'adaptateur ; on vérifie en plus qu'aucune clé n'a été ignorée.
+        """
+        from peft import set_peft_model_state_dict  # import paresseux
+
+        result = set_peft_model_state_dict(model, weights)
+        unexpected = list(getattr(result, "unexpected_keys", []) or [])
+        if unexpected:
+            raise ValueError(
+                f"{len(unexpected)}/{len(weights)} poids LoRA non reconnus par le "
+                f"modèle (ex. {unexpected[0]!r}) : config LoRA ou modèle différents ?"
+            )
+
+    @staticmethod
     def save(weights: dict[str, Any], path: str | Path) -> Path:
         """Sérialise les Δθ sur disque (format torch)."""
         import torch  # import paresseux

@@ -22,8 +22,15 @@ PROMPT_F3_AMAZON = (
     "d'achat. Signal : achat."
 )
 
+#: Fragment générique (config centralisée ``F_central`` ou plateforme inconnue).
+PROMPT_DEFAULT = (
+    "Tu analyses l'activité en ligne d'un utilisateur. Apprends à repérer ses "
+    "centres d'intérêt, ses habitudes et son profil."
+)
+
 SYSTEM_PROMPTS: dict[str, str] = {
     "F1_reddit": PROMPT_F1_REDDIT,
     "F2_linkedin": PROMPT_F2_LINKEDIN,
     "F3_amazon": PROMPT_F3_AMAZON,
+    "F_central": PROMPT_DEFAULT,
 }
