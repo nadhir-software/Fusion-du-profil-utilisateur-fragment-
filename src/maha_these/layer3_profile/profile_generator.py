@@ -81,8 +81,20 @@ class ProfileGenerator:
         prompt = format_instruction(
             tokenizer, self._synthesis_prompt(user_hash, observations)
         )
-        raw = self._complete(model, tokenizer, prompt, max_new_tokens=384)
+        # Synthèse avec l'adaptateur DÉSACTIVÉ : θ_global a appris à « parler
+        # comme l'utilisateur » et ne suit plus les consignes de format ; le
+        # modèle instruct de base, lui, structure les observations en JSON.
+        with self._adapter_disabled(model):
+            raw = self._complete(model, tokenizer, prompt, max_new_tokens=384)
         return self._parse(raw, user_hash, observations)
+
+    @staticmethod
+    def _adapter_disabled(model):
+        """``model.disable_adapter()`` pour un modèle PEFT, sinon contexte neutre."""
+        import contextlib
+
+        disable = getattr(model, "disable_adapter", None)
+        return disable() if callable(disable) else contextlib.nullcontext()
 
     # ------------------------------------------------------------------ #
     # Étapes

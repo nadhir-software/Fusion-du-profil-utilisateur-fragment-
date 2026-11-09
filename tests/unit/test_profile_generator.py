@@ -68,3 +68,30 @@ def test_generate_probes_with_training_prompt_format(monkeypatch):
     assert calls[:2] == ["[INST] PROMPT_F1 [/INST]"] * 2
     assert "cycling cadence watts" in calls[2]
     assert profile["interests"] == ["cycling"]
+
+
+def test_synthesis_runs_with_adapter_disabled(monkeypatch):
+    """Sondage avec θ_global actif, synthèse JSON avec l'adaptateur désactivé."""
+    import contextlib
+
+    class _PeftLike:
+        adapter_on = True
+
+        @contextlib.contextmanager
+        def disable_adapter(self):
+            self.adapter_on = False
+            yield
+            self.adapter_on = True
+
+    states = []
+
+    def fake_complete(self, model, tokenizer, prompt, max_new_tokens, temperature=0.1):
+        states.append(model.adapter_on)
+        return '{"interests": ["cycling"]}'
+
+    monkeypatch.setattr(ProfileGenerator, "_complete", fake_complete)
+    model = _PeftLike()
+    ProfileGenerator(n_probes=1).generate(model, None, "h1", probe_prompts=["P"])
+
+    assert states == [True, False]  # sonde : adaptateur ON ; synthèse : OFF
+    assert model.adapter_on  # adaptateur réactivé ensuite
