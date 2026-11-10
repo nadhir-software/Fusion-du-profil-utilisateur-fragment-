@@ -33,25 +33,61 @@ _EMPTY = {
 def _latest_results_file() -> Path | None:
     if not _RESULTS_DIR.is_dir():
         return None
-    files = sorted(_RESULTS_DIR.glob("results_*.json"))
-    return files[-1] if files else None
+    # campagne réelle la plus récente en priorité, sinon la dernière smoke
+    # (tri par horodatage : « smoke » > « real » en ordre alphabétique)
+    for pattern in ("results_real_*.json", "results_*.json"):
+        files = sorted(_RESULTS_DIR.glob(pattern), key=lambda p: p.stem[-16:])
+        if files:
+            return files[-1]
+    return None
+
+
+def _transpose(exp: dict) -> tuple[dict, dict]:
+    """{config: {metric: v | {mean, std, n}}} -> (moyennes, écarts-types).
+
+    Chacun au format ``{metric: {config: valeur}}`` ; les écarts-types ne sont
+    présents que pour les résultats multi-utilisateurs.
+    """
+    means: dict[str, dict[str, float]] = {}
+    stds: dict[str, dict[str, float]] = {}
+    for config, config_metrics in exp.items():
+        for metric, value in (config_metrics or {}).items():
+            std = None
+            if isinstance(value, dict):  # format multi-utilisateurs
+                value, std = value.get("mean"), value.get("std")
+            if value is None:
+                continue
+            means.setdefault(metric, {})[config] = round(float(value), 4)
+            if std is not None:
+                stds.setdefault(metric, {})[config] = round(float(std), 4)
+    return means, stds
 
 
 def _to_comparison(payload: dict) -> dict:
-    """Transpose ``results.exp_01`` -> {configs, metrics[metric][config]}."""
-    exp01 = (payload.get("results") or {}).get("exp_01") or {}
+    """Transpose ``results.exp_01`` -> {configs, metrics[metric][config]}.
+
+    Expose aussi les autres campagnes (``experiments``), les tests
+    d'hypothèses et le nombre d'utilisateurs, pour l'onglet Évaluation.
+    """
+    results = payload.get("results") or {}
+    exp01 = results.get("exp_01") or {}
     if not exp01:
         return _EMPTY
 
-    configs = list(exp01.keys())
-    metrics: dict[str, dict[str, float]] = {}
-    for config, config_metrics in exp01.items():
-        for metric, value in (config_metrics or {}).items():
-            metrics.setdefault(metric, {})[config] = round(float(value), 4)
+    metrics, std = _transpose(exp01)
+    experiments = {}
+    for exp_id, exp in results.items():
+        if exp_id != "exp_01" and isinstance(exp, dict):
+            means, stds = _transpose(exp)
+            experiments[exp_id] = {"configs": list(exp), "metrics": means, "std": stds}
 
     return {
-        "configs": configs,
+        "configs": list(exp01.keys()),
         "metrics": metrics,
+        "std": std,
+        "experiments": experiments,
+        "hypotheses": payload.get("hypotheses") or {},
+        "users": len(payload.get("users") or []),
         "status": "computed",
         "mode": payload.get("mode", "unknown"),
         "note": payload.get("note", ""),

@@ -29,8 +29,8 @@ def test_prepare_data_is_deterministic():
 
 def test_build_catalog_marks_relevant_items():
     catalog, relevant = runner.build_catalog("tech_ml")
-    assert len(catalog) == 18  # 6 personas × 3 items
-    assert relevant and all(i.startswith("tech_ml:") for i in relevant)
+    assert len(catalog) == 6 * 6 + len(runner.GENERIC_CATALOG)  # + distracteurs
+    assert len(relevant) == 6 and all(i.startswith("tech_ml:") for i in relevant)
 
 
 def test_smoke_profile_captures_persona_signal():

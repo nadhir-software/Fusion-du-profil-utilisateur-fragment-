@@ -23,9 +23,14 @@ cet environnement** (pas de GPU/torch/modèles ici).
 **Statut global :** Phase 1 (multisources) terminée au niveau structure + tests ;
 Phase 2/3 câblées, en attente d'exécution sur machine équipée (GPU + identifiants).
 
-**Qualité :** `50 tests passent, 2 skippés` (les 2 skips = tests d'intégration
-volontairement marqués skip ; les tests `torch` tournent désormais). `ruff` +
-`black` clean. CI GitHub Actions en place.
+**Qualité :** `90+ tests passent, 2 skippés` (les 2 skips = tests d'intégration
+volontairement marqués skip). `ruff` + `black` clean. CI GitHub Actions en place.
+
+**Mise à jour du 2026-11-09 — validation :** protocole d'évaluation de la voie
+LLM corrigé (la 1ʳᵉ campagne réelle donnait 0 partout) — sondage du modèle
+adapté, parsing JSON robuste, métriques à correspondance souple, tests de
+Wilcoxon multi-utilisateurs ; bug FedProx corrigé ; test « aucune écriture
+disque » sur pipeline complet. Voir §13.
 
 **Mise à jour du 2026-07-24 :** `torch`, `transformers` et `sentence-transformers`
 sont installés dans l'environnement. Le **moteur de recommandation est actif et
@@ -66,6 +71,15 @@ Légende de statut utilisée ci-dessous :
 | 6 | **OrchestrationAgent** (Workflow Manager) ajouté | Coordonne les crawlers dans une session RAM unique |
 | 7 | `ProfileStore` = **façade à backend enfichable** (mémoire / Redis RAM-only) | Partager les profils entre CLI/API/workers sans disque |
 | 8 | **Données synthétiques** (générateur multi-plateformes) pour la démo ; **pas de scraping Reddit/Amazon** | Conformité ToS Reddit/Amazon + RGPD ; données réelles = voie RFR Program + consentement |
+| 9 | Métriques de profil à **correspondance souple** + tests de **Wilcoxon** multi-utilisateurs | Un LLM génère des phrases, pas des mots-clés exacts ; un seul utilisateur ne permet aucun test statistique |
+| 10 | FedProx : terme proximal **côté client** (serveur = FedAvg) | Conforme à Li et al. (2020) ; l'ancienne version soustrayait un scalaire à θ_global |
+
+> **Portée des crawlers (décision #8).** Les crawlers Reddit (API officielle
+> PRAW), LinkedIn et Amazon sont implémentés pour démontrer l'architecture,
+> mais **toutes les évaluations de la thèse utilisent les données
+> synthétiques** (et le catalogue public Amazon Reviews 2023). Une collecte
+> réelle n'est envisageable qu'avec consentement explicite des utilisateurs et
+> dans le respect des CGU — à formuler ainsi dans le chapitre méthodologie.
 
 ---
 
@@ -79,6 +93,13 @@ Légende de statut utilisée ci-dessous :
 | `anonymizer.py` | ✅ testé | SHA-256 + nettoyage PII (mentions/URLs/emails) |
 | `session_buffer.py` | ✅ testé | **Tampon RAM** isolé par session, effacement garanti |
 | `orchestrator.py` | ✅ testé | Coordonne les crawlers → un buffer RAM |
+
+### Données · `src/maha_these/data_generation/`, `src/maha_these/data_ingestion/`
+| Module | Statut | Rôle |
+|---|---|---|
+| `data_generation/synthetic.py` | ✅ testé | Générateur multi-plateformes (6 personas, seed fixe) + crawlers synthétiques |
+| `data_ingestion/amazon_reviews.py` | ✅ testé | Catalogue produits depuis Amazon Reviews 2023 (dataset public de recherche) |
+| `data_ingestion/review_profiles.py` | ✅ | Profils dérivés des avis publics |
 
 ### Couche 1 — Crawling · `src/maha_these/layer1_crawling/`
 | Module | Statut | Rôle |
@@ -97,14 +118,15 @@ Légende de statut utilisée ci-dessous :
 | `system_prompts.py` | ✅ | Prompts spécialisés F1/F2/F3 |
 | `fragment_builder.py` | ⚙️ | Dataset HuggingFace (requiert `datasets`) |
 | `lora_config.py` | ⚙️ | Config PEFT/LoRA (requiert `peft`) |
-| `trainer_agent.py` | ⚙️ | Entraînement LoRA local → Δθ (requiert transformers/peft/trl/torch) |
+| `trainer_agent.py` | ✅ exécuté (GPU + CPU) | Entraînement (Q)LoRA local → Δθ ; terme proximal FedProx côté client ; répertoire de travail éphémère |
 | `weights_exporter.py` | ⚙️ | Export/import des Δθ (requiert torch) |
 
 ### Couche 3 — Agrégation & profil · `src/maha_these/layer3_profile/`
 | Module | Statut | Rôle |
 |---|---|---|
-| `aggregator.py` | ✅ testé (torch) | FedAvg/FedProx/**Secure**/DP — FedAvg numérique validé |
-| `profile_generator.py` | ⚙️ | Génération profil JSON par inférence LLM |
+| `aggregator.py` | ✅ testé (torch) | FedAvg/FedProx/**Secure** (masquage par paires, == FedAvg testé)/DP |
+| `profile_generator.py` | ✅ testé (parsing) · ⚙️ inférence | Sondage du modèle adapté → profil JSON ; parsing robuste + repli explicite |
+| `heuristic_profile.py` | ✅ testé | Profil sans LLM (mots-clés, subreddits, catégories) |
 | `profile_store.py` | ✅ testé | **Façade** : backend mémoire (défaut) ou **Redis RAM-only** |
 | `profile_schemas.py` | ✅ | Schéma JSON du profil |
 
@@ -138,7 +160,8 @@ via `POST /api/v1/crawl`.
 ### Évaluation scientifique · `evaluation/`
 | Module | Statut |
 |---|---|
-| `metrics/profile_metrics.py` | precision@K ✅ · semantic_coherence ⚙️ · rouge_l ⚙️ |
+| `metrics/profile_metrics.py` | precision@K ✅ · **soft precision/NDCG/rappel** ✅ · semantic_coherence ⚙️ · rouge_l ⚙️ |
+| `statistics.py` | ✅ testé — résumé multi-utilisateurs + Wilcoxon (H1 non-infériorité, H2, H3) |
 | `metrics/reco_metrics.py` | ndcg@K ✅ · precision@K ✅ · davies_bouldin ⚙️ |
 | `metrics/privacy_metrics.py` | ✅ (volume Δθ, ratio privacy/utility) |
 | `baselines.py` | ✅ `fragment_plan` testé · `run_pipeline` câblé + **DP** (entraînement ⚙️) |
@@ -166,8 +189,6 @@ via `POST /api/v1/crawl`.
 **⚙️ Reste à installer `pip install peft trl datasets accelerate`** (entraînement)
 - Entraînement LoRA local + génération de profil par LLM (Mistral-7B)
 - Métrique ROUGE (`rouge-score`)
-
-**⚙️ Nécessite `pip install -e ".[crawl]"`** — crawling réel (+ identifiants Reddit)
 
 **⚙️ Nécessite `pip install -e ".[crawl]"`** (praw, playwright, bs4)
 - Crawling réel Reddit/LinkedIn/Amazon (+ `playwright install chromium` + identifiants)
@@ -268,8 +289,8 @@ Frontend : `cd frontend && npm install` (Node ≥ 18).
 2. ~~Onglets Reco/Ciblage (sentence-transformers)~~ — ✅ **Fait** (installé, testé live).
 3. ~~`evaluation/baselines.py` + EXP-01~~ — ✅ **Fait** (fragment_plan testé, harnais comparatif). Reste à exécuter avec l'entraînement réel.
 4. ~~EXP-02/03/04/05~~ ✅ **Fait** — les 5 campagnes ont un runner testé ; DP câblé dans l'agrégation.
-5. **Secure Aggregation** : brancher le protocole cryptographique réel (masquage par paires).
-6. **`mcp_client.py`** : brancher le transport MCP (LinkedIn/Reddit).
+5. ~~**Secure Aggregation**~~ ✅ **Fait** — masquage additif par paires (Bonawitz et al.), agrégat == FedAvg testé. Reste (extension) : tolérance aux abandons (Shamir) et accord de clés Diffie-Hellman réel.
+6. **`mcp_client.py`** : brancher le transport MCP (LinkedIn/Reddit) — optionnel, hors périmètre de validation (ne pas le revendiquer dans la thèse s'il n'est pas branché).
 7. ~~CI Node~~ ✅ **Fait** — job `frontend` (npm ci + `npm run build`) ajouté au workflow.
 8. ~~Nettoyage `dashboard/` (Streamlit)~~ ✅ **Fait** — supprimé (remplacé par `frontend/` React).
 

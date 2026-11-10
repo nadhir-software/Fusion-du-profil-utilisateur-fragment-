@@ -231,17 +231,27 @@ class SyntheticDataGenerator:
         ]
         return {"username": username, "reviews": reviews}
 
-    def generate_linkedin(self, username: str) -> dict[str, Any]:
+    def generate_linkedin(self, username: str, n_entries: int = 8) -> dict[str, Any]:
+        """Résumé + expériences / publications (un vrai profil en a plusieurs).
+
+        Une seule entrée ne permettait pas d'entraîner le fragment LinkedIn
+        (≈ 1 exemple → perte non réduite) ; les entrées mêlent compétences et
+        mots-clés du persona, comme un profil professionnel réel.
+        """
         rng = self._rng(username)
         persona = self.persona(username)
+        location = rng.choice(["Sfax", "Tunis", "Paris", "Remote"])
+        skills = " ".join(persona["skills"])
         return {
             "username": username,
             "profile": [
                 {
                     "headline": persona["headline"],
-                    "text": self._sentence(rng, persona, 25),
-                    "location": rng.choice(["Sfax", "Tunis", "Paris", "Remote"]),
+                    "text": f"{self._sentence(rng, persona, 20)} {skills}",
+                    "location": location,
+                    "type": "summary" if i == 0 else "post",
                 }
+                for i in range(n_entries)
             ],
             "skills": [{"name": s} for s in persona["skills"]],
         }

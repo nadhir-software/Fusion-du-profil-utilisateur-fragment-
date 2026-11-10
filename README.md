@@ -112,10 +112,14 @@ pytest
 
 ### Statut de développement
 
-- **Phase 0** (réalisée) : pipeline Reddit LLM + LoRA + FedAvg, métriques.
-- **Phase 1** (en cours) : crawlers LinkedIn/Amazon, baselines, tests
-  d'isolation — voir la checklist du plan de développement.
+- **Phases 0-2** (réalisées) : 5 couches câblées de bout en bout, API +
+  dashboard React, moteur de recommandation actif (Sentence-BERT), FedAvg /
+  FedProx / Secure Aggregation (masquage par paires) / DP.
+- **Validation** : invariants de confidentialité testés (anonymisation, RAM
+  only, **aucune écriture disque** sur un pipeline complet) ; pipeline ML réel
+  exécuté (QLoRA Mistral-7B sur GPU 8 Go, LoRA Qwen 0.5B sur CPU).
+- **Phase 3** (en cours) : campagnes EXP-01..05 multi-utilisateurs avec tests
+  de Wilcoxon (`scripts/run_all_experiments.py --n-per-persona N`).
 
-Les modules dépendant de la pile ML lourde (crawling réel, entraînement,
-inférence) sont des squelettes marqués `TODO` / `NotImplementedError` ; le
-cœur (anonymisation, silos, agrégation, API, métriques) est fonctionnel.
+État détaillé : [`ETAT_DU_PROJET.md`](ETAT_DU_PROJET.md) · exécution :
+[`RUNBOOK.md`](RUNBOOK.md).

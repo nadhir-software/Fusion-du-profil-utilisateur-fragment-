@@ -37,6 +37,7 @@ def test_amazon_and_linkedin_shape():
 
     lk = g.generate_linkedin("bob")
     assert lk["profile"][0]["headline"]
+    assert len(lk["profile"]) == 8  # résumé + publications : fragment entraînable
     assert len(lk["skills"]) >= 1
 
 

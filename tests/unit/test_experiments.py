@@ -114,9 +114,10 @@ def test_exp05_varies_sigma(monkeypatch):
     )
     results = exp.run()
 
-    assert set(results.keys()) == {0.0, 0.05, 0.1, 0.2}
-    assert seen_sigmas == [0.0, 0.05, 0.1, 0.2]  # DP appliqué à chaque niveau
-    assert results[0.0]["ratio"] is None  # sigma=0 -> pas de ratio
+    assert tuple(results) == Exp05DifferentialPrivacy.SIGMAS
+    assert seen_sigmas == list(Exp05DifferentialPrivacy.SIGMAS)  # DP à chaque niveau
+    assert results[0.0]["utility_retention"] is None  # référence sans bruit
+    assert results[0.01]["utility_retention"] == 1.0  # même utilité -> 100 %
 
 
 def test_baseline_aggregate_applies_dp_noise():

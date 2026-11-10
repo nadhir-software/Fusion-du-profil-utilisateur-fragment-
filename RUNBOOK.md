@@ -146,32 +146,49 @@ python scripts/run_all_experiments.py --mode smoke
 $env:HF_HUB_DISABLE_XET=1
 python scripts/run_all_experiments.py --mode real --only exp_01 --epochs 1 --max-seq 128 --no-mlflow
 
+# Validation statistique (H1/H2/H3) : N utilisateurs PAR persona (6 personas)
+# -> moyenne ± écart-type + tests de Wilcoxon appariés dans le JSON.
+python scripts/run_all_experiments.py --mode real --n-per-persona 2 --only exp_01,exp_02 --no-mlflow
+
 # Options utiles (mode real) :
 #   --only exp_01[,exp_03]   campagnes à exécuter (défaut : toutes)
+#   --n-per-persona N        N utilisateurs par persona + tests d'hypothèses
 #   --base-model <hf_id>     ex. Qwen/Qwen2.5-0.5B-Instruct (petit GPU / test rapide)
 #   --epochs / --max-seq     intensité d'entraînement
+#   --max-steps N            plafond de pas par fragment (validation rapide)
+# Sans CUDA, le mode real bascule automatiquement en LoRA fp32 (sans 4-bit) :
+# utilisable sur CPU avec un petit modèle (Qwen 0.5B ≈ 25 s/pas).
 ```
 
 > **Sur 8 Go**, chaque config recharge Mistral-7B (~20 s) puis entraîne/génère ;
 > EXP-01 complet ≈ 6-8 min. La campagne **entière** (EXP-02/04/05) = dizaines de
 > fine-tunes → plusieurs heures : privilégier `--only exp_01`, ou un GPU plus gros.
 
-> ⚠️ **Limite connue de la voie génération LLM.** `ProfileGenerator` prompte le
-> modèle avec le seul `user_hash` (sans texte comportemental) et l'évaluation
-> compare les `interests` par **correspondance exacte** de mots-clés. Avec un
-> entraînement court, Mistral produit un JSON générique/tronqué → `interests`
-> vide → métriques EXP-01 = 0. **L'infrastructure est validée** (le pipeline
-> tourne réellement), mais des chiffres H1 exploitables demandent d'injecter le
-> contexte dans le prompt + une métrique sémantique (Sentence-BERT). Les
-> résultats de **qualité de profilage** (figures : silhouette 0,74, NDCG 1,0)
-> proviennent de la voie **heuristique** et sont, eux, réels et exploitables.
+> **Protocole d'évaluation de la voie LLM** (corrigé après la première
+> campagne réelle, qui donnait 0 partout) :
+> 1. **Sondage du modèle adapté** — `ProfileGenerator` interroge θ_global avec
+>    les prompts système des fragments (format identique à l'entraînement) ;
+>    les textes générés, qui reflètent ce que les adaptateurs LoRA ont appris,
+>    alimentent la synthèse du profil JSON. Le profil reste dérivé des **seuls
+>    poids** (aucune donnée brute dans le prompt).
+> 2. **Parsing robuste** + repli explicite (`generation_status` =
+>    `llm_json` | `fallback_keywords` | `failed`) ; la métrique
+>    `generation_ok` distingue un échec de génération d'un score nul.
+> 3. **Correspondance lexicale souple** (`soft_precision_at_5`,
+>    `soft_ndcg_at_10`, `holdout_recall_at_10`) : un intérêt en langage naturel
+>    (« Road cycling ») est pertinent s'il contient un terme de la vérité
+>    terrain. Les métriques exactes restent rapportées pour traçabilité.
+> 4. **Tests d'hypothèses multi-utilisateurs** (`evaluation/statistics.py`) :
+>    H1 = non-infériorité fédéré vs centralisé (Wilcoxon unilatéral, marge
+>    0,05) ; H2 = 3 sources > 1 ; H3 = fédéré > mono-source.
 
 - Le mode `real` s'arrête proprement (avec la marche à suivre) si `torch` /
   `transformers` / `peft` sont absents — aucune exécution partielle silencieuse.
 - Les métriques sont journalisées dans **MLflow** (`mlflow ui` pour visualiser)
   et un **résumé JSON dérivé** est écrit dans `reports/experiments/`
   (métriques uniquement — jamais de données brutes ; dossier gitignoré).
-- Données synthétiques reproductibles (`--seed 42`, `--user user_0`).
+- Données synthétiques reproductibles (`--seed 42`, `--user user_0` ou
+  `--n-per-persona N`).
 
 Détail des campagnes : EXP-01 (fédéré vs centralisé vs mono-source), EXP-02
 (nombre de fragments), EXP-03 (qualité de recommandation), EXP-04 (rang LoRA),
@@ -186,7 +203,8 @@ EXP-05 (compromis privacy/utility, Differential Privacy).
 | `ImportError: praw / playwright / peft` | extra non installé | `pip install -e ".[ai]"` / `".[crawl]"` |
 | `OSError: ... Mistral-7B ... gated` | licence HF non acceptée | accepter la licence + `huggingface-cli login` |
 | `bitsandbytes` échoue (Windows) | CUDA/4-bit non supporté | utiliser WSL2, ou `load_in_4bit: false` |
-| Profil vide / `json_parse_failed` | sortie LLM non-JSON | augmenter `max_new_tokens`, ajuster le prompt |
+| `generation_status: fallback_keywords` fréquent | sortie LLM non-JSON (petit modèle) | normal pour Qwen 0.5B ; vérifier avec Mistral-7B |
+| `generation_ok = 0` | génération vide | augmenter `--max-steps` / `--epochs`, vérifier la perte |
 | `GET /profile/<hash>` → 404 | pipeline pas terminé / process séparé | attendre la fin ; utiliser l'Option B (API) |
 
 ---

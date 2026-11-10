@@ -46,39 +46,72 @@ sys.path.insert(0, str(_REPO / "src"))
 
 OUT_DIR = _REPO / "reports" / "experiments"
 
-# Petit catalogue étiqueté par persona (vérité terrain pour EXP-03).
+# Catalogue étiqueté par persona (vérité terrain pour EXP-03). 6 items
+# pertinents par persona — dont 3 décrits sans reprendre le vocabulaire du
+# persona — et des distracteurs génériques : avec 3 items seulement, P@5 était
+# plafonnée à 0,6 et NDCG à 1,0 pour toute configuration (effet plafond).
 PERSONA_CATALOG: dict[str, list[tuple[str, str]]] = {
     "tech_ml": [
         ("gpu rtx 4070", "pytorch model training neural gpu deep learning"),
         ("machine learning book", "algorithm dataset python code learning"),
         ("mechanical keyboard", "programming code developer python"),
+        ("cloud compute credits", "rent servers by the hour for heavy jobs"),
+        ("statistics textbook", "probability inference and regression"),
+        ("usb-c dock", "connect monitors and drives to a laptop"),
     ],
     "fitness_cycling": [
         ("carbon road bike", "cycling ride endurance cadence watts climb"),
         ("running shoes", "marathon training recovery gear"),
         ("heart rate monitor", "training nutrition endurance sport"),
+        ("protein powder", "whey shake after a workout"),
+        ("foam roller", "relieve sore muscles at home"),
+        ("bike helmet", "lightweight ventilated head protection"),
     ],
     "foodie_cooking": [
         ("robot cuiseur", "recipe kitchen dish meal sauce ingredients"),
         ("chef knife set", "kitchen roast spices baking"),
         ("cast iron pan", "flavor meal roast dish"),
+        ("stand mixer", "whisk dough and cream in minutes"),
+        ("spice rack", "organise jars of herbs and seasoning"),
+        ("cookbook italian", "pasta risotto and regional classics"),
     ],
     "finance_invest": [
         ("finance book", "portfolio dividend market index etf returns"),
         ("premium notebook", "budget savings strategy planning"),
         ("second monitor", "market analysis trading risk"),
+        ("financial newspaper", "daily business and economy coverage"),
+        ("tax software", "file your annual return and deductions"),
+        ("fireproof safe", "store documents and valuables securely"),
     ],
     "gamer_tech": [
         ("gaming headset", "fps gameplay console controller latency"),
         ("graphics card", "fps graphics rig build monitor"),
         ("gaming chair", "gaming build rig console"),
+        ("rgb mouse pad", "large desk mat with led edge"),
+        ("streaming webcam", "full hd camera for live broadcasts"),
+        ("game gift card", "credit for the online store"),
     ],
     "eco_outdoor": [
         ("reusable bottle", "sustainable reusable recycle zero waste"),
         ("hiking backpack", "trail hiking nature outdoor"),
         ("compost bin", "compost sustainable plants solar recycle"),
+        ("camping tent", "two person shelter for weekends away"),
+        ("solar power bank", "charge your phone from sunlight"),
+        ("seed starter kit", "grow vegetables on a balcony"),
     ],
 }
+
+# Distracteurs : pertinents pour aucun persona.
+GENERIC_CATALOG: list[tuple[str, str]] = [
+    ("phone case", "slim protective cover"),
+    ("desk lamp", "adjustable warm light for reading"),
+    ("umbrella", "compact and windproof"),
+    ("bath towels", "soft cotton set of four"),
+    ("wall clock", "silent minimalist design"),
+    ("travel pillow", "memory foam neck support"),
+    ("board game", "family strategy game night"),
+    ("scented candle", "vanilla fragrance for the living room"),
+]
 
 
 # --------------------------------------------------------------------------- #
@@ -160,6 +193,10 @@ def build_catalog(persona_name: str):
             )
             if persona == persona_name:
                 relevant.append(item_id)
+    for name, desc in GENERIC_CATALOG:
+        catalog.append(
+            {"id": f"generic:{name}", "name": name, "description": desc, "persona": ""}
+        )
     return catalog, relevant
 
 
