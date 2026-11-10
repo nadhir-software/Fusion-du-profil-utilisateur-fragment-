@@ -78,3 +78,15 @@ def test_pick_users_covers_every_persona():
     counts = Counter(gen.persona(u)["name"] for u in users)
     assert len(users) == 2 * len(PERSONAS)
     assert set(counts.values()) == {2}
+
+
+def test_checkpoint_roundtrip_and_signature_guard(tmp_path):
+    path = tmp_path / "checkpoint_real.json"
+    sig = {"users": ["user_0", "user_1"], "only": ["exp_01"], "training_cfg": {}}
+    per_user = {"user_0": {"exp_02": {1: {"soft_ndcg_at_10": 0.5}}}}
+    runner.save_checkpoint(path, sig, per_user)
+
+    restored = runner.load_checkpoint(path, sig)
+    assert restored["user_0"]["exp_02"]["1"]["soft_ndcg_at_10"] == 0.5
+    assert runner.load_checkpoint(path, {**sig, "only": ["exp_02"]}) == {}
+    assert runner.load_checkpoint(tmp_path / "absent.json", sig) == {}

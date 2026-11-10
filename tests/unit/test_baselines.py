@@ -65,3 +65,38 @@ def test_exp01_harness_computes_metrics_for_three_configs(monkeypatch):
     # top-1 = "python" ∈ holdout -> precision@1 = 1.0 ; ndcg@10 parfait
     assert results["federated"]["precision_at_1"] == 1.0
     assert results["federated"]["ndcg_at_10"] == 1.0
+
+
+def test_identical_computations_run_once(monkeypatch):
+    """Mémoïsation : mêmes fragments / même plan -> un seul calcul."""
+    import evaluation.baselines as b
+
+    trained, generated = [], []
+    monkeypatch.setattr(
+        b.BaselineConfig,
+        "_train",
+        lambda self, fid, texts, uh: trained.append(fid) or {"fid": fid},
+    )
+    monkeypatch.setattr(b.BaselineConfig, "_aggregate", lambda self, outs: outs)
+    monkeypatch.setattr(
+        b.BaselineConfig,
+        "_generate",
+        lambda self, theta, uh, fids=None: generated.append(tuple(fids))
+        or {"interests": list(fids)},
+    )
+    b.clear_cache()
+    texts = {"reddit": ["r"], "amazon": ["a"], "linkedin": ["l"]}
+    fed = b.FederatedConfig().run_pipeline(texts)
+    b.FederatedConfig().run_pipeline(texts)  # EXP-02 n=3 == EXP-01 fédéré
+    b.MonoSourceConfig().run_pipeline(texts)  # F1 déjà entraîné
+    b.FederatedConfig().run_pipeline({"reddit": ["r"]})  # == mono-source
+    b.CentralizedConfig().run_pipeline(texts)
+
+    assert sorted(trained) == ["F1_reddit", "F2_linkedin", "F3_amazon", "F_central"]
+    assert len(generated) == 3  # fédéré, mono-source, centralisé
+    assert fed["interests"] == ["F1_reddit", "F3_amazon", "F2_linkedin"]
+
+    # une config différente (DP) ré-agrège/regénère sans réentraîner
+    b.FederatedConfig(fed_cfg={"dp_noise_sigma": 0.1}).run_pipeline(texts)
+    assert len(trained) == 4 and len(generated) == 4
+    b.clear_cache()

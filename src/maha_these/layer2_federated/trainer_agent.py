@@ -66,7 +66,10 @@ class TrainerAgent(BaseAgent):
         model.config.use_cache = False  # requis avec gradient checkpointing
         if quantize:
             model = prepare_model_for_kbit_training(
-                model, use_gradient_checkpointing=True
+                model,
+                use_gradient_checkpointing=self.training_cfg.get(
+                    "gradient_checkpointing", True
+                ),
             )
         model = get_peft_model(model, LoRAConfigurator(self.lora_cfg).build())
         if global_weights:  # initialiser avec les poids globaux (θ_global)

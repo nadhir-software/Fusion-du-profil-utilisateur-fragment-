@@ -305,6 +305,37 @@ def save_results(
     return path
 
 
+def _checkpoint_path(mode: str) -> Path:
+    return OUT_DIR / f"checkpoint_{mode}.json"
+
+
+def save_checkpoint(path: Path, signature: dict, per_user: dict) -> None:
+    """Sauvegarde atomique des résultats par utilisateur (métriques seules)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        json.dumps(
+            {"signature": signature, "per_user": per_user},
+            ensure_ascii=False,
+            indent=2,
+            default=str,
+        ),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
+def load_checkpoint(path: Path, signature: dict) -> dict:
+    """Résultats déjà calculés si le checkpoint correspond à la même campagne."""
+    if not path.exists():
+        return {}
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if payload.get("signature") != json.loads(json.dumps(signature, default=str)):
+        print("           [resume] checkpoint d'une autre configuration : ignoré")
+        return {}
+    return payload.get("per_user", {})
+
+
 def main() -> int:
     # console Windows (cp1252) : forcer l'UTF-8 pour les symboles (≈, ±, …)
     for stream in (sys.stdout, sys.stderr):
@@ -355,6 +386,16 @@ def main() -> int:
         help="plafond de pas d'entraînement par fragment (validation rapide)",
     )
     parser.add_argument(
+        "--grad-ckpt",
+        action="store_true",
+        help="gradient checkpointing (moins de VRAM, ~30%% plus lent)",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="reprend une campagne interrompue (checkpoint par utilisateur)",
+    )
+    parser.add_argument(
         "--only",
         default=None,
         help="campagnes à exécuter (CSV), ex. 'exp_01' ou 'exp_01,exp_03'. "
@@ -375,7 +416,7 @@ def main() -> int:
             "gradient_accumulation_steps": args.grad_accum,
             "max_seq_length": args.max_seq,
             "fp16": True,
-            "gradient_checkpointing": True,
+            "gradient_checkpointing": args.grad_ckpt,
             "load_in_4bit": True,
         }
         if args.max_steps > 0:
@@ -419,17 +460,36 @@ def main() -> int:
     if args.mode == "smoke":
         install_smoke_patches(None)
 
+    import evaluation.baselines as baselines
+
     tracker = _make_tracker(args.mode, use_mlflow=not args.no_mlflow)
-    per_user: dict = {}
-    for user in users:
+    # Checkpoint après chaque utilisateur : une interruption (veille, arrêt)
+    # ne perd que l'utilisateur en cours ; --resume reprend là où on s'est arrêté.
+    signature = {
+        "mode": args.mode,
+        "seed": args.seed,
+        "users": users,
+        "only": sorted(only) if only else None,
+        "training_cfg": baselines.RUNTIME_TRAINING_CFG,
+    }
+    ckpt = _checkpoint_path(args.mode)
+    per_user: dict = load_checkpoint(ckpt, signature) if args.resume else {}
+    if per_user:
+        print(f"           [resume] {len(per_user)} utilisateur(s) déjà calculé(s)")
+    for i, user in enumerate(users, 1):
+        if user in per_user:
+            continue
         platform_texts, holdout, persona = prepare_data(args.seed, user)
         print(
-            f"\n== {user} · persona = {persona['name']} "
-            f"· holdout = {len(holdout)} tokens"
+            f"\n== [{i}/{len(users)}] {user} · persona = {persona['name']} "
+            f"· holdout = {len(holdout)} tokens",
+            flush=True,
         )
         per_user[user] = run_campaigns(
             platform_texts, holdout, persona, args.mode, tracker, only=only
         )
+        baselines.clear_cache()  # Δθ/profils de cet utilisateur : libérés
+        save_checkpoint(ckpt, signature, per_user)
 
     from evaluation.statistics import evaluate_hypotheses, summarize
 
@@ -451,6 +511,7 @@ def main() -> int:
         per_user=per_user if len(users) > 1 else None,
         extra=extra,
     )
+    ckpt.unlink(missing_ok=True)  # campagne terminée : checkpoint inutile
     print(f"\n[ok] résumé écrit dans {path.relative_to(_REPO)}")
     if args.mode == "smoke":
         print(

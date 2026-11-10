@@ -14,6 +14,8 @@ import paresseux (surchargeables pour les tests).
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 
 from maha_these.layer2_federated.fragment_builder import FragmentBuilder
@@ -30,6 +32,27 @@ SIGNAL_BY_FRAGMENT = {fid: sig for fid, sig in PLATFORM_FRAGMENTS.values()}
 # batch=1, seq court…). Fusionnés AVANT ``self.training_cfg`` — voir ``_train``.
 # Vide par défaut ; le runner GPU le renseigne en mode réel.
 RUNTIME_TRAINING_CFG: dict = {}
+
+# Mémoïsation (RAM) des calculs identiques entre campagnes d'un même
+# utilisateur : EXP-02 (1 et 3 sources) == EXP-01 (mono-source, fédéré),
+# EXP-03 réutilise EXP-01, EXP-04 r=16 == défaut, EXP-05 σ=0 == fédéré, et les
+# fragments F1/F2/F3 sont partagés. Clés = TOUT ce qui influence le résultat
+# (fragment, textes, config LoRA/entraînement/fédérée) → résultats identiques,
+# calcul unique. Ne contient que des Δθ et des profils dérivés (jamais de
+# données brutes). Vidée par ``clear_cache()`` entre utilisateurs.
+_TRAIN_CACHE: dict[str, object] = {}
+_PROFILE_CACHE: dict[str, dict] = {}
+
+
+def _digest(*parts) -> str:
+    blob = json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def clear_cache() -> None:
+    """Libère les Δθ et profils mémoïsés (à appeler entre deux utilisateurs)."""
+    _TRAIN_CACHE.clear()
+    _PROFILE_CACHE.clear()
 
 
 @dataclass
@@ -50,22 +73,44 @@ class BaselineConfig:
     def run_pipeline(
         self, platform_texts: dict[str, list[str]], user_hash: str = "exp_user"
     ) -> dict:
-        """Fragmente → entraîne → agrège → génère le profil."""
+        """Fragmente → entraîne → agrège → génère le profil (mémoïsé)."""
         plan = self.fragment_plan(platform_texts)
+        key = _digest(
+            "profile", plan, user_hash, self.lora_cfg, self.fed_cfg, self._tcfg()
+        )
+        if key in _PROFILE_CACHE:
+            return dict(_PROFILE_CACHE[key])
         outputs = [
-            self._train(fid, texts, user_hash) for fid, texts in plan.items() if texts
+            self._cached_train(fid, texts, user_hash)
+            for fid, texts in plan.items()
+            if texts
         ]
         if not outputs:
             return {"user_hash": user_hash, "interests": [], "error": "no_data"}
         theta = self._aggregate(outputs)
-        return self._generate(theta, user_hash, [fid for fid, t in plan.items() if t])
+        profile = self._generate(
+            theta, user_hash, [fid for fid, t in plan.items() if t]
+        )
+        _PROFILE_CACHE[key] = dict(profile)
+        return profile
+
+    def _tcfg(self) -> dict:
+        # priorité : config explicite de l'instance > overrides runtime (8 Go)
+        return {**RUNTIME_TRAINING_CFG, **self.training_cfg}
+
+    def _cached_train(self, fragment_id: str, texts: list[str], user_hash: str):
+        key = _digest(
+            "train", fragment_id, texts, user_hash, self.lora_cfg, self._tcfg()
+        )
+        if key not in _TRAIN_CACHE:
+            _TRAIN_CACHE[key] = self._train(fragment_id, texts, user_hash)
+        return _TRAIN_CACHE[key]
 
     # -- hooks ML (import paresseux, surchargeables pour les tests) -------- #
     def _train(self, fragment_id: str, texts: list[str], user_hash: str):
         signal = SIGNAL_BY_FRAGMENT.get(fragment_id, "interest")
         dataset, _ = FragmentBuilder(fragment_id, signal).build(texts, user_hash)
-        # priorité : config explicite de l'instance > overrides runtime (8 Go)
-        tcfg = {**RUNTIME_TRAINING_CFG, **self.training_cfg}
+        tcfg = self._tcfg()
         trainer = TrainerAgent(
             fragment_id,
             SYSTEM_PROMPTS.get(fragment_id, ""),
@@ -88,8 +133,7 @@ class BaselineConfig:
     def _generate(
         self, theta: dict, user_hash: str, fragment_ids: list[str] | None = None
     ) -> dict:
-        tcfg = {**RUNTIME_TRAINING_CFG, **self.training_cfg}
-        model, tokenizer = load_global_model(theta, self.lora_cfg, tcfg)
+        model, tokenizer = load_global_model(theta, self.lora_cfg, self._tcfg())
         # mêmes prompts qu'à l'entraînement (F_central -> prompt générique)
         probe_prompts = [SYSTEM_PROMPTS.get(fid, "") for fid in fragment_ids or []]
         try:
