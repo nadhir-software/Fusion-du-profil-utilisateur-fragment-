@@ -25,7 +25,7 @@ campagne (voir §13).
 GPU — résultats et limites au §13. Seul le crawling réel (identifiants Reddit,
 consentement) reste hors du périmètre évalué (décision #8).
 
-**Qualité :** `110 tests passent, 2 skippés` (les 2 skips = tests d'intégration
+**Qualité :** `112 tests passent, 2 skippés` (les 2 skips = tests d'intégration
 volontairement marqués skip). `ruff` + `black` clean. CI GitHub Actions en place.
 
 **Mise à jour du 2026-11-09 — validation :** protocole d'évaluation de la voie
@@ -248,7 +248,7 @@ Détails : `RUNBOOK.md` §8.
 
 ## 8. Tests & qualité
 
-- **110 tests passent, 2 skippés** (`pytest -q`). Les 2 skips = tests d'intégration
+- **112 tests passent, 2 skippés** (`pytest -q`). Les 2 skips = tests d'intégration
   volontairement marqués skip (pipeline complet / qualité reco). Les tests `torch`
   (FedAvg numérique, round-trip Δθ, application des poids LoRA) passent (torch installé).
 - **Invariants de confidentialité couverts sans pile ML** : anonymisation (no PII),

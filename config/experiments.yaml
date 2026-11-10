@@ -1,34 +1,48 @@
-# experiments.yaml — hyperparamètres des expériences scientifiques EXP-01..05
-# Protocole : mêmes données, même modèle, même seed=42
+# experiments.yaml — description du protocole des campagnes EXP-01..05
+#
+# Fichier DESCRIPTIF : la source de vérité est le code (evaluation/experiments,
+# evaluation/statistics.py, scripts/run_all_experiments.py) ;
+# tests/unit/test_experiments_config.py vérifie que ce fichier ne dérive pas.
+# Protocole : mêmes données, même modèle, même seed = 42.
 
 common:
   seed: 42
-  holdout_split: 0.2       # 80% entraînement / 20% validation
-  base_model: "mistralai/Mistral-7B-Instruct-v0.3"
+  base_model: "mistralai/Mistral-7B-Instruct-v0.3"   # QLoRA 4-bit
+  data: "synthétique, 6 personas (Reddit + Amazon + LinkedIn)"
+  # pas de découpage 80/20 : la vérité terrain est le persona lui-même
+  ground_truth: "mots-clés + subreddits du persona (14 termes)"
+  users_per_persona: 3           # --n-per-persona (18 utilisateurs)
+  primary_metric: "soft_ndcg_at_10"
+  statistical_test: "wilcoxon"   # apparié, un utilisateur = une paire
+  alpha: 0.05
 
 exp_01_comparison:
   description: "Fédéré vs Centralisé vs Mono-source"
   configs: ["federated", "centralized", "mono_source"]
-  metrics: ["precision_at_1", "precision_at_5", "semantic_coherence", "rouge_l", "ndcg_at_10"]
-  statistical_test: "wilcoxon"   # valider H1 : A ≈ B
+  metrics: ["soft_ndcg_at_10", "soft_precision_at_5", "holdout_recall_at_10",
+            "precision_at_1", "precision_at_5", "ndcg_at_10", "generation_ok"]
+  hypotheses:
+    H1: "fédéré non inférieur au centralisé (unilatéral, marge 0.05)"
+    H3: "fédéré multi-sources > mono-source"
+  non_inferiority_margin: 0.05
 
 exp_02_fragments:
   description: "Impact du nombre de fragments {1, 2, 3}"
   fragment_counts: [1, 2, 3]
-  metrics: ["semantic_coherence", "rouge_l"]        # valider H2
+  hypotheses:
+    H2: "3 sources > 1 source"
 
 exp_03_recommendation:
-  description: "Qualité recommandation fédéré vs centralisé"
+  description: "Qualité de recommandation fédéré vs centralisé"
   top_k: [5, 10, 20]
-  metrics: ["ndcg_at_10", "precision_at_5", "davies_bouldin"]
+  catalog: "6 items pertinents par persona + 8 distracteurs génériques"
+  metrics: ["precision_at_k", "ndcg_at_k"]
 
 exp_04_lora_rank:
   description: "Ablation rang LoRA r ∈ {4, 8, 16, 32}"
   lora_ranks: [4, 8, 16, 32]
-  metrics: ["precision_at_5", "semantic_coherence", "delta_theta_volume"]
 
 exp_05_dp:
-  description: "Differential Privacy (optionnel) — ratio privacy/utility"
-  optional: true
-  dp_noise_sigma: [0.0, 0.05, 0.1, 0.2]
-  metrics: ["semantic_coherence", "privacy_utility_ratio"]
+  description: "Bruit gaussien sur θ_global — étude de sensibilité (pas de garantie (ε, δ) : ni écrêtage ni comptabilité)"
+  dp_noise_sigma: [0.0, 0.001, 0.0025, 0.005, 0.01, 0.02, 0.05]
+  metrics: ["utility_ndcg_at_10", "utility_retention"]
