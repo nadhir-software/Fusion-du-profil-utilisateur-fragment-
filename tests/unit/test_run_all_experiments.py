@@ -90,3 +90,9 @@ def test_checkpoint_roundtrip_and_signature_guard(tmp_path):
     assert restored["user_0"]["exp_02"]["1"]["soft_ndcg_at_10"] == 0.5
     assert runner.load_checkpoint(path, {**sig, "only": ["exp_02"]}) == {}
     assert runner.load_checkpoint(tmp_path / "absent.json", sig) == {}
+
+
+def test_provenance_records_code_state():
+    prov = runner.provenance()
+    assert set(prov) >= {"git_commit", "git_dirty", "device", "argv"}
+    assert isinstance(prov["git_dirty"], bool)

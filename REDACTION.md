@@ -34,14 +34,29 @@ fixe). Voir `ETAT_DU_PROJET.md` (décision #8).
 
 **Figure : `fig_protocol`**
 
-- Découpage holdout 80/20, seed = 42 (reproductibilité).
-- Trois configurations : A (fédéré, proposé), B (centralisé, baseline haute),
-  C (mono-source, baseline basse) — même données, même modèle.
-- Métriques : Précision@K, NDCG@K, cohérence-BERT, ROUGE-L, Davies-Bouldin.
-- Hypothèses :
-  - **H1** : le fédéré atteint une qualité ≈ centralisée (test de Wilcoxon).
-  - **H2** : la qualité croît avec le nombre de sources fédérées.
-  - **H3** : (recommandation) le profil fédéré améliore la reco vs mono-source.
+- **Données** : générateur synthétique multi-plateformes (6 personas, seed = 42,
+  reproductible) ; par utilisateur, Reddit (15 posts + 30 commentaires), Amazon
+  (12 avis), LinkedIn (résumé + 7 publications).
+- **Vérité terrain** : mots-clés + subreddits du persona (14 termes) — il n'y a
+  **pas** de découpage 80/20 ; le profil est jugé sur sa capacité à retrouver
+  les centres d'intérêt qui ont généré les données.
+- Trois configurations : A (fédéré, proposé : un adaptateur LoRA par
+  plateforme + FedAvg), B (centralisé : un adaptateur sur toutes les données
+  fusionnées, baseline haute), C (mono-source, baseline basse) — mêmes données,
+  même modèle (Mistral-7B, QLoRA 4-bit).
+- **Profil** : le modèle adapté est sondé avec les prompts des fragments, puis
+  le modèle de base (adaptateur désactivé) structure ces observations en JSON —
+  le profil n'est dérivé que des poids.
+- **Métriques** : Précision@5 et NDCG@10 à correspondance lexicale **souple**
+  (un intérêt en langage naturel est pertinent s'il contient un terme de la
+  vérité terrain), rappel holdout@10 ; métriques exactes rapportées pour
+  traçabilité. EXP-03 : P@K / NDCG@K de la recommandation sur un catalogue
+  étiqueté par persona (6 items pertinents + 8 distracteurs).
+- **Hypothèses** (tests de Wilcoxon appariés, un utilisateur = une paire) :
+  - **H1** : le fédéré n'est **pas inférieur** au centralisé de plus de 0,05
+    (test de non-infériorité unilatéral) ;
+  - **H2** : 3 sources fédérées > 1 source (EXP-02) ;
+  - **H3** : fédéré multi-sources > mono-source (EXP-01, qualité du profil).
 
 ---
 

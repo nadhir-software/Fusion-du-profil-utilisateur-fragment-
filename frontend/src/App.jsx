@@ -92,6 +92,14 @@ export default function App() {
     setActiveState(id);
     window.history.replaceState(null, "", `#${id}`);
   };
+  // ancre modifiée à la main / lien collé dans la page ouverte
+  useEffect(() => {
+    const onHash = () => setActiveState(fromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+  // profil sélectionné, partagé entre onglets (Profil → Recommandation)
+  const [selectedHash, setSelectedHash] = useState("");
   const ActiveComponent = TABS.find((t) => t.id === active).Component;
 
   return (
@@ -131,7 +139,11 @@ export default function App() {
       </nav>
 
       <main className="content">
-        <ActiveComponent onNavigate={setActive} />
+        <ActiveComponent
+          onNavigate={setActive}
+          selectedHash={selectedHash}
+          onSelectHash={setSelectedHash}
+        />
       </main>
 
       <footer className="app-footer">

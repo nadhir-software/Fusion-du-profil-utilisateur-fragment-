@@ -64,3 +64,25 @@ def test_build_multiplatform():
     assert profile["professional"]["headline"] == "Coach sportif"
     assert "Coaching" in profile["professional"]["skills"]
     assert "cycling" in profile["interests"]
+
+
+def test_idf_ranking_demotes_words_everyone_uses():
+    # « magazine »-like : employé partout → idf faible ; « recipes » : distinctif
+    data = {"reviews": [{"text": "lovely lovely lovely recipes"}]}
+    idf = {"lovely": 1.0, "recipes": 4.0}
+
+    by_freq = HeuristicProfileBuilder().build(data, "h")["interests"]
+    by_tfidf = HeuristicProfileBuilder(idf=idf).build(data, "h")["interests"]
+
+    assert by_freq[0] == "lovely"  # 3 occurrences
+    assert by_tfidf[0] == "recipes"  # 1 × 4.0 > 3 × 1.0
+
+
+def test_idf_defines_vocabulary_and_extra_stopwords_apply():
+    data = {"reviews": [{"text": "gteat tea tea kidding"}]}
+    profile = HeuristicProfileBuilder(
+        idf={"tea": 2.0, "kidding": 2.0}, extra_stopwords={"kidding"}
+    ).build(data, "h")
+
+    # coquille hors vocabulaire + stopword additionnel écartés
+    assert profile["interests"] == ["tea"]

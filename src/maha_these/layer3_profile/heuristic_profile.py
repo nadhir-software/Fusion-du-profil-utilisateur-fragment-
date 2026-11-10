@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Collection, Mapping
 from datetime import datetime, timezone
 from typing import Any
 
@@ -152,12 +153,66 @@ _STOPWORDS = {
 }
 
 
-class HeuristicProfileBuilder:
-    """Construit un profil à partir des signaux Reddit / Amazon / LinkedIn."""
+#: Vocabulaire d'avis sans valeur d'intérêt (opinion, livraison, notation,
+#: quantités, entités HTML…) — utilisé pour les avis réels (``extra_stopwords``),
+#: dont le texte libre noie les centres d'intérêt sous les formules d'usage.
+REVIEW_NOISE = frozenset("""
+    really good nice well much many lot lots little every each other others most
+    make made makes time times year years month months monthly week weeks day days
+    first last back even still way thing things know think thought want wanted
+    need needs needed find found look looks looking give gave take took use used
+    come came say said see seen keep kept always never ever only over after before
+    because which while where those these such same both own off again enough
+    enjoy enjoyed enjoys enjoying excellent awesome wonderful amazing perfect fun
+    happy pleased satisfied favorite favourite loves loved lovely kidding wow
+    stars star five four three two zero quality price prices worth money value
+    cheap expensive cost fast quick quickly delivery shipping shipped arrived
+    received receive order ordered cancel cancelled canceled renew renewed gift
+    gifts review reviews rating past life small big large long short old young
+    quot amp nbsp br yes nope yet ago since though although however anyway etc
+    something anything everything nothing someone anyone everyone people person
+    better worse worst bad poor fine okay ok sure definitely highly totally
+    pretty quite bit almost actually probably maybe pages page article articles
+    content information informative interesting helpful useful easy hard able
+    different simple real special whole entire certain true free extra regular
+    various usual uses reorder purchase purchased subscribe subscribed
+    subscribing renewal wait waiting start started stop stopped try tried trying
+    hope hoping expect expected deliver delivered send sent pay paid charge
+    charged offer offered deal deals sit bored reflected
+    """.split())
 
-    def __init__(self, top_subreddits: int = 8, top_keywords: int = 12) -> None:
+
+class HeuristicProfileBuilder:
+    """Construit un profil à partir des signaux Reddit / Amazon / LinkedIn.
+
+    Par défaut, les mots-clés sont classés par fréquence. Avec ``idf`` (poids
+    inverse de la fréquence documentaire calculés sur une population
+    d'utilisateurs), ils sont classés par **TF-IDF** : un mot employé par tout le
+    monde (« great », « magazine ») recule derrière ce qui distingue l'utilisateur.
+    ``idf`` définit alors aussi le vocabulaire : un mot absent (coquille, mot
+    employé par un seul utilisateur) n'est pas retenu.
+    """
+
+    def __init__(
+        self,
+        top_subreddits: int = 8,
+        top_keywords: int = 12,
+        idf: Mapping[str, float] | None = None,
+        extra_stopwords: Collection[str] = (),
+    ) -> None:
         self.top_subreddits = top_subreddits
         self.top_keywords = top_keywords
+        self.idf = idf
+        self.stopwords = _STOPWORDS | set(extra_stopwords)
+
+    def _top_keywords(self, words: list[str]) -> list[str]:
+        counts = Counter(words)
+        if not self.idf:
+            return [w for w, _ in counts.most_common(self.top_keywords)]
+        vocabulary = [w for w in counts if w in self.idf]
+        # tri stable : à score égal, l'ordre de première apparition est conservé
+        ranked = sorted(vocabulary, key=lambda w: -counts[w] * self.idf[w])
+        return ranked[: self.top_keywords]
 
     def build(self, session_data: dict[str, Any], user_hash: str) -> dict[str, Any]:
         posts = list(session_data.get("posts", []))
@@ -178,8 +233,8 @@ class HeuristicProfileBuilder:
         texts += [r.get("text", "") for r in reviews]
         texts += [f"{p.get('headline', '')} {p.get('text', '')}" for p in linkedin]
         blob = " ".join(texts).lower()
-        words = [w for w in _WORD_RE.findall(blob) if w not in _STOPWORDS]
-        top_kw = [w for w, _ in Counter(words).most_common(self.top_keywords)]
+        words = [w for w in _WORD_RE.findall(blob) if w not in self.stopwords]
+        top_kw = self._top_keywords(words)
 
         # 3) Amazon : catégories d'achat
         cat_counts = Counter(

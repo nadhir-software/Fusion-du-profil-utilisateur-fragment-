@@ -88,7 +88,7 @@ Autres répertoires (racine du dépôt) :
 
 - `config/` — `config.yaml`, `platforms.yaml`, `experiments.yaml`.
 - `evaluation/` — baselines, métriques, campagnes EXP-01..05, tracking MLflow.
-- `frontend/` — dashboard **React + Vite** (4 onglets) consommant l'API REST.
+- `frontend/` — dashboard **React + Vite** (5 onglets) consommant l'API REST.
 - `tests/` — tests unitaires (dont invariants de confidentialité) + intégration.
 - `data/` — **rien n'est persisté** : données brutes ET profils générés
   vivent uniquement en RAM (`SessionBuffer` + `ProfileStore` en mémoire) et
@@ -110,6 +110,18 @@ cd frontend; npm install; npm run dev
 pytest
 ```
 
+### Dashboard
+
+| Onglet | Rôle |
+|---|---|
+| **Vue d'ensemble** | architecture 5 couches, indicateurs, garanties de confidentialité, chargement de 50 profils réels (avis Amazon) en un clic |
+| **Profil** | registre RAM navigable, profil unifié (intérêts, professionnel, consommation), lien direct vers ses recommandations |
+| **Recommandation** | Axe 1 — items réels du catalogue Amazon Reviews 2023 pour un profil (Sentence-BERT, doublons de titres écartés) |
+| **Ciblage marketing** | Axe 2 — segments affinitaires d'une campagne, intérêts dominants de chaque segment, exemples prêts à l'emploi |
+| **Évaluation** | dernière campagne réelle : verdicts H1/H2/H3, moyenne ± écart-type, courbes EXP-02/04/05, EXP-03 |
+
+Thème clair/sombre, lien direct par onglet (`/#eval`), mise en page mobile.
+
 ### Statut de développement
 
 - **Phases 0-2** (réalisées) : 5 couches câblées de bout en bout, API +
@@ -118,8 +130,11 @@ pytest
 - **Validation** : invariants de confidentialité testés (anonymisation, RAM
   only, **aucune écriture disque** sur un pipeline complet) ; pipeline ML réel
   exécuté (QLoRA Mistral-7B sur GPU 8 Go, LoRA Qwen 0.5B sur CPU).
-- **Phase 3** (en cours) : campagnes EXP-01..05 multi-utilisateurs avec tests
-  de Wilcoxon (`scripts/run_all_experiments.py --n-per-persona N`).
+- **Phase 3** : campagnes EXP-01..05 multi-utilisateurs avec tests de
+  Wilcoxon (`scripts/run_all_experiments.py --n-per-persona N`) ; le rapport
+  chiffré est **généré** depuis le JSON brut de la campagne
+  (`scripts/summarize_results.py` → `reports/experiments/RESULTS.md`), les
+  figures par `scripts/make_figures.py`.
 
 État détaillé : [`ETAT_DU_PROJET.md`](ETAT_DU_PROJET.md) · exécution :
 [`RUNBOOK.md`](RUNBOOK.md).

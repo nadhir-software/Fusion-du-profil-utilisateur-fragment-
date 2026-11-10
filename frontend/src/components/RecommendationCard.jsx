@@ -6,9 +6,11 @@ export default function RecommendationCard({ reco }) {
     <div className="card reco-card">
       <div className="reco-head">
         <span className="reco-rank">#{reco.rank ?? "?"}</span>
-        <strong>{reco.item_name ?? "Item"}</strong>
+        <strong>{(reco.item_name ?? "Item").replace(/\s+/g, " ")}</strong>
       </div>
-      <div className="muted">Catégorie : {reco.category ?? "n/a"}</div>
+      <div className="muted">
+        Catégorie : {(reco.category ?? "n/a").replace(/_/g, " ")}
+      </div>
       {score !== null && (
         <div className="reco-score">
           <div className="bar">

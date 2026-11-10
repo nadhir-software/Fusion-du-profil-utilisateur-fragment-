@@ -21,14 +21,41 @@ Toutes les évolutions notables du projet. Format inspiré de
 - **Onglet Évaluation** : « Internal Server Error » — le fichier choisi était le
   dernier par ordre alphabétique (`smoke` > `real`) et le format multi-
   utilisateurs `{mean, std, n}` n'était pas lu.
+- **Profils issus des avis Amazon** : les intérêts affichés étaient des formules
+  d'avis (« kidding », « five », « really »), des entités HTML (« quot ») ou des
+  coquilles. Mots-clés désormais classés par **TF-IDF** sur la population
+  d'utilisateurs (nom de l'item compté double, vocabulaire = mots partagés par
+  ≥ 2 utilisateurs, stopwords scikit-learn + bruit d'avis, adverbes en « -ly »
+  écartés, HTML décodé). Le chemin des données synthétiques — et donc les
+  figures de la thèse — est inchangé.
+- **Recommandation** : un même titre vendu sous plusieurs ASIN (durées
+  d'abonnement) occupait plusieurs rangs du top-K → doublons de titres écartés.
+- **Figure du protocole** : annonçait un découpage holdout 80/20 et des
+  métriques (ROUGE-L, cohérence-BERT) que le protocole n'utilise pas ; elle
+  décrit maintenant la vérité terrain réelle et les tests H1/H2/H3.
+- **Dashboard** : un lien `#onglet` collé dans la page ouverte ne changeait pas
+  d'onglet (écoute de `hashchange`) ; favicon manquante (404).
 
 ### Ajouté
 - Dashboard : page « Vue d'ensemble » (architecture 5 couches, indicateurs,
   garanties de confidentialité, démarrage rapide), onglet Évaluation avec
   graphiques (moyenne ± écart-type), cartes de verdict H1/H2/H3, courbes
   EXP-02/04/05 ; bascule de thème clair/sombre ; lien direct par onglet (`#eval`).
+- Dashboard : profil sélectionné partagé entre les onglets Profil et
+  Recommandation (« Voir ses recommandations »), autocomplétion des hash,
+  profil professionnel en champs lisibles, ciblage avec exemples cliquables et
+  intérêts dominants par segment ; graphiques SVG dessinés à la largeur réelle
+  (lisibles sur mobile, libellés repliés).
 - API : `/evaluate/comparison` expose écarts-types, hypothèses, nombre
   d'utilisateurs et campagnes EXP-02..05.
+- `scripts/summarize_results.py` : rapport Markdown (`RESULTS.md`) **généré**
+  depuis le JSON brut d'une campagne — verdicts, moyenne ± écart-type — pour ne
+  jamais recopier un chiffre à la main.
+- `make_figures.py` : figures `fig_ablations` (EXP-02/04), `fig_dp_tradeoff`
+  (EXP-05) et `fig_reco_campaign` (EXP-03), lues dans la dernière campagne
+  réelle (non produites s'il n'y en a pas).
+- Runner : **provenance** enregistrée dans le JSON de résultats (commit, arbre
+  modifié, GPU, commande).
 
 ## [1.0.0] — 2026-11-09 — Validation scientifique
 

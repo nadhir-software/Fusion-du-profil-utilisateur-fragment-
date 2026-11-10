@@ -183,7 +183,7 @@ export default function EvaluationTab() {
                   points={ordinal(exps.exp_02, "soft_ndcg_at_10", (k) => `${k} source${k > 1 ? "s" : ""}`)}
                   xTitle="fragments fédérés"
                   width={480}
-                  height={240}
+                  height={250}
                 />
               </div>
             )}
@@ -195,7 +195,7 @@ export default function EvaluationTab() {
                   color="--series-1"
                   xTitle="rang r de l'adaptateur"
                   width={480}
-                  height={240}
+                  height={250}
                 />
               </div>
             )}
@@ -205,12 +205,13 @@ export default function EvaluationTab() {
             <div className="card">
               <h3>EXP-05 · Compromis confidentialité / utilité (bruit DP)</h3>
               <LineChart
-                points={ordinal(exps.exp_05, "utility_ndcg_at_10", (k) => `σ ${k}`)}
+                points={ordinal(exps.exp_05, "utility_ndcg_at_10")}
                 xTitle="écart-type σ du bruit gaussien ajouté à θ_global"
               />
               <p className="viz-note">
                 Plus σ est élevé, plus les poids partagés sont protégés et moins le profil est
-                fidèle. La zone utile est celle où l'utilité reste proche de σ = 0.
+                fidèle. La zone utile est celle où l'utilité reste proche de σ = 0. Axe
+                ordinal : les niveaux de σ ne sont pas équidistants.
               </p>
             </div>
           )}

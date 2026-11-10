@@ -307,6 +307,35 @@ def ai_stack_available() -> bool:
     )
 
 
+def provenance() -> dict:
+    """Traçabilité d'une campagne : commit du code, arbre modifié, matériel."""
+    import platform
+    import subprocess
+
+    def git(*cmd: str) -> str:
+        try:
+            out = subprocess.run(
+                ["git", *cmd], cwd=_REPO, capture_output=True, text=True, timeout=10
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        return out.stdout.strip() if out.returncode == 0 else ""
+
+    device = "cpu"
+    if importlib.util.find_spec("torch") is not None:
+        import torch
+
+        if torch.cuda.is_available():
+            device = torch.cuda.get_device_name(0)
+    return {
+        "git_commit": git("rev-parse", "--short", "HEAD") or None,
+        "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no")),
+        "device": device,
+        "python": platform.python_version(),
+        "argv": sys.argv[1:],
+    }
+
+
 def _print_summary(results: dict) -> None:
     print("\n================ RÉSUMÉ DES MÉTRIQUES ================")
     print(json.dumps(results, ensure_ascii=False, indent=2, default=str))
@@ -511,7 +540,10 @@ def main() -> int:
     }
     ckpt = _checkpoint_path(args.mode)
     per_user: dict = load_checkpoint(ckpt, signature) if args.resume else {}
+    # état du code AU LANCEMENT (il peut changer pendant une longue campagne)
+    prov = provenance()
     if per_user:
+        prov["resumed_users"] = len(per_user)
         print(f"           [resume] {len(per_user)} utilisateur(s) déjà calculé(s)")
     for i, user in enumerate(users, 1):
         if user in per_user:
@@ -532,13 +564,14 @@ def main() -> int:
 
     if len(users) == 1:
         results = per_user[users[0]]
-        extra = {"users": users}
+        extra = {"users": users, "provenance": prov}
         _print_summary(results)
     else:
         results = summarize(list(per_user.values()))
         extra = {
             "users": users,
             "hypotheses": evaluate_hypotheses(list(per_user.values())),
+            "provenance": prov,
         }
         _print_summary({"summary": results, "hypotheses": extra["hypotheses"]})
     path = save_results(

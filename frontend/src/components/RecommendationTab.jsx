@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api.js";
 import RecommendationCard from "./RecommendationCard.jsx";
 import { Icon, Spinner, Notice, EmptyState } from "./ui.jsx";
@@ -12,8 +12,9 @@ const SAMPLE_CATALOG = JSON.stringify(
   2
 );
 
-export default function RecommendationTab() {
-  const [userHash, setUserHash] = useState("");
+export default function RecommendationTab({ selectedHash = "", onSelectHash }) {
+  const [userHash, setUserHash] = useState(selectedHash);
+  const [available, setAvailable] = useState([]);
   const [catalogText, setCatalogText] = useState(SAMPLE_CATALOG);
   const [topK, setTopK] = useState(10);
   const [recos, setRecos] = useState(null);
@@ -42,13 +43,27 @@ export default function RecommendationTab() {
     }
   }
 
-  async function generateFromAmazon() {
-    if (!userHash) return;
+  useEffect(() => {
+    api
+      .listProfiles()
+      .then((r) => setAvailable(r.profiles || []))
+      .catch(() => setAvailable([]));
+    // profil choisi dans l'onglet Profil : recommandations affichées d'emblée
+    if (selectedHash) generateFromAmazon(selectedHash);
+  }, []);
+
+  function selectHash(hash) {
+    setUserHash(hash);
+    onSelectHash?.(hash);
+  }
+
+  async function generateFromAmazon(hash = userHash) {
+    if (!hash) return;
     setError("");
     setRecos(null);
     setLoading(true);
     try {
-      const data = await api.recommendFromCatalog(userHash, Number(topK));
+      const data = await api.recommendFromCatalog(hash, Number(topK));
       setRecos(data.recommendations || []);
       if (data.catalog) setCatalog(data.catalog);
     } catch (e) {
@@ -79,10 +94,19 @@ export default function RecommendationTab() {
       <div className="row">
         <input
           className="input"
-          placeholder="Hash utilisateur"
+          placeholder="Hash utilisateur (choisir dans la liste ou coller)"
+          list="reco-hashes"
           value={userHash}
-          onChange={(e) => setUserHash(e.target.value)}
+          onChange={(e) => selectHash(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && generateFromAmazon()}
         />
+        <datalist id="reco-hashes">
+          {available.map((p) => (
+            <option key={p.user_hash} value={p.user_hash}>
+              {(p.interests || []).slice(0, 3).join(", ")}
+            </option>
+          ))}
+        </datalist>
         <label className="inline">
           Top-K
           <input
@@ -96,7 +120,7 @@ export default function RecommendationTab() {
         </label>
         <button
           className="btn"
-          onClick={generateFromAmazon}
+          onClick={() => generateFromAmazon()}
           disabled={loading || !userHash}
         >
           {loading ? <Spinner /> : <Icon name="box" size={15} />}
@@ -141,7 +165,8 @@ export default function RecommendationTab() {
       )}
       {!recos && !error && (
         <EmptyState icon="box" title="Prêt à recommander">
-          Saisissez un hash utilisateur, puis lancez sur le catalogue Amazon réel.
+          Choisissez un profil (liste déroulante ou onglet Profil), puis lancez sur le
+          catalogue Amazon réel.
         </EmptyState>
       )}
     </section>

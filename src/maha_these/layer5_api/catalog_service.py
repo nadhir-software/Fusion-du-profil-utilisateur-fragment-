@@ -29,6 +29,37 @@ DEFAULT_CATEGORIES = [
 ]
 
 
+#: Mots d'édition / de format : « HGTV Magazine All Access Print Magazine » et
+#: « HGTV Magazine Digital Access » désignent le même titre.
+_FORMAT_WORDS = frozenset(
+    {"print", "magazine", "digital", "access", "all", "renewal", "edition", "ar"}
+)
+
+
+def _name_key(name: str) -> str:
+    """Titre de base (casse, espaces et mots d'édition ignorés) : un même titre
+    vendu sous plusieurs ASIN (durées d'abonnement, éditions) ne compte qu'une
+    fois."""
+    words = (name or "").lower().split()
+    base = [w for w in words if w not in _FORMAT_WORDS]
+    return " ".join(base or words)
+
+
+def top_unique(order, names: list[str], k: int) -> list[int]:
+    """Les ``k`` premiers indices de ``order`` dont le nom n'a pas déjà été pris."""
+    seen: set[str] = set()
+    picked: list[int] = []
+    for j in order:
+        key = _name_key(names[j])
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append(int(j))
+        if len(picked) == k:
+            break
+    return picked
+
+
 class CatalogService:
     """Recommande depuis un catalogue Amazon multi-catégories mis en cache."""
 
@@ -82,7 +113,8 @@ class CatalogService:
         assert self._catalog is not None and self._encoder is not None
         prof_emb = self._encoder.encode_profiles([profile])
         sims = cosine_similarity(prof_emb, self._embeddings)[0]
-        top = np.argsort(sims)[::-1][:top_k]
+        names = [c["name"] for c in self._catalog]
+        top = top_unique(np.argsort(sims)[::-1], names, top_k)
         return [
             {
                 "item_id": self._catalog[j]["id"],

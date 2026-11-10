@@ -1,10 +1,42 @@
 // Graphiques SVG légers (sans dépendance) : barres groupées avec écart-type et
 // courbe avec bande ±σ. Infobulle au survol, couleurs via variables CSS
 // (--series-*), libellés de valeur directs : l'identité n'est jamais portée
-// par la couleur seule.
-import { useState } from "react";
+// par la couleur seule. Le SVG est dessiné à la largeur réelle de son
+// conteneur (1 unité = 1 px) : le texte garde sa taille sur mobile.
+import { useEffect, useRef, useState } from "react";
 
 const fmt = (v) => (v == null ? "—" : Number(v).toFixed(3));
+const MIN_WIDTH = 160;
+
+/** Largeur courante d'un élément (ResizeObserver), ``fallback`` avant mesure.
+ *  Les mesures transitoires très étroites (mise en page en cours) sont ignorées. */
+function useWidth(fallback) {
+  const ref = useRef(null);
+  const [width, setWidth] = useState(fallback);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry.contentRect.width);
+      if (next >= MIN_WIDTH) setWidth(next);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+/** Coupe un libellé en lignes tenant dans ``maxWidth`` px (≈ 6,3 px / car.). */
+function wrapLabel(label, maxWidth) {
+  const maxChars = Math.max(4, Math.floor(maxWidth / 6.3));
+  const lines = [];
+  for (const word of label.split(" ")) {
+    const last = lines[lines.length - 1];
+    if (last && `${last} ${word}`.length <= maxChars) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
 
 function Tooltip({ tip }) {
   if (!tip) return null;
@@ -32,6 +64,17 @@ export function Legend({ series }) {
   );
 }
 
+function YAxis({ ticks, y, left, right }) {
+  return ticks.map((t) => (
+    <g key={t}>
+      <line className="viz-grid" x1={left} x2={right} y1={y(t)} y2={y(t)} />
+      <text className="viz-axis" x={left - 6} y={y(t) + 4} textAnchor="end">
+        {t.toFixed(2)}
+      </text>
+    </g>
+  ));
+}
+
 /**
  * Barres groupées.
  * groups : [{ key, label }] ; series : [{ key, label, color }]
@@ -39,30 +82,31 @@ export function Legend({ series }) {
  */
 export function GroupedBars({ groups, series, value, max = 1, height = 300, width = 900 }) {
   const [tip, setTip] = useState(null);
-  const W = width;
+  const [ref, W] = useWidth(width);
   const H = height;
-  const pad = { l: 40, r: 8, t: 24, b: 30 };
+  const gw = (W - 48) / groups.length;
+  const wrapped = groups.map((g) => wrapLabel(g.label, gw - 6));
+  const maxLines = Math.max(1, ...wrapped.map((lines) => lines.length));
+  const pad = { l: 40, r: 8, t: 24, b: 28 + 14 * maxLines };
   const iw = W - pad.l - pad.r;
   const ih = H - pad.t - pad.b;
-  const gw = iw / groups.length;
-  const bw = Math.min(46, (gw * 0.72) / series.length);
   const gap = 2;
+  const bw = Math.min(46, (gw * 0.72) / series.length);
+  const showValues = bw >= 24; // sinon : infobulle + tableau
   const y = (v) => pad.t + ih - (Math.max(0, Math.min(v, max)) / max) * ih;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * max);
 
   return (
     <div className="viz">
       <Legend series={series} />
-      <div className="viz-box">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" onMouseLeave={() => setTip(null)}>
-          {ticks.map((t) => (
-            <g key={t}>
-              <line className="viz-grid" x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} />
-              <text className="viz-axis" x={pad.l - 6} y={y(t) + 4} textAnchor="end">
-                {t.toFixed(2)}
-              </text>
-            </g>
-          ))}
+      <div className="viz-box" ref={ref}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          height={H}
+          role="img"
+          onMouseLeave={() => setTip(null)}
+        >
+          <YAxis ticks={ticks} y={y} left={pad.l} right={W - pad.r} />
           {groups.map((g, gi) => {
             const total = series.length * bw + (series.length - 1) * gap;
             const x0 = pad.l + gi * gw + (gw - total) / 2;
@@ -106,19 +150,25 @@ export function GroupedBars({ groups, series, value, max = 1, height = 300, widt
                           <line x1={cx - 5} x2={cx + 5} y1={y(v.mean - v.std)} y2={y(v.mean - v.std)} />
                         </g>
                       )}
-                      <text
-                        className="viz-val"
-                        x={cx}
-                        y={Math.max(pad.t - 6, y(v.mean + (v.std || 0)) - 6)}
-                        textAnchor="middle"
-                      >
-                        {Number(v.mean).toFixed(2)}
-                      </text>
+                      {showValues && (
+                        <text
+                          className="viz-val"
+                          x={cx}
+                          y={Math.max(pad.t - 6, y(v.mean + (v.std || 0)) - 6)}
+                          textAnchor="middle"
+                        >
+                          {Number(v.mean).toFixed(2)}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
-                <text className="viz-axis" x={pad.l + gi * gw + gw / 2} y={H - 9} textAnchor="middle">
-                  {g.label}
+                <text className="viz-axis" x={pad.l + gi * gw + gw / 2} y={pad.t + ih + 18} textAnchor="middle">
+                  {wrapped[gi].map((line, li) => (
+                    <tspan key={line} x={pad.l + gi * gw + gw / 2} dy={li ? 14 : 0}>
+                      {line}
+                    </tspan>
+                  ))}
                 </text>
               </g>
             );
@@ -144,14 +194,16 @@ export function LineChart({
   xTitle,
 }) {
   const [tip, setTip] = useState(null);
-  const W = width;
+  const [ref, W] = useWidth(width);
   const H = height;
   const pad = { l: 40, r: 28, t: 26, b: xTitle ? 46 : 30 };
-  const iw = W - pad.l - pad.r;
+  const iw = Math.max(1, W - pad.l - pad.r);
   const ih = H - pad.t - pad.b;
-  const x = (i) => pad.l + (points.length === 1 ? iw / 2 : (i / (points.length - 1)) * iw);
+  const step = points.length > 1 ? iw / (points.length - 1) : iw;
+  const x = (i) => pad.l + (points.length === 1 ? iw / 2 : i * step);
   const y = (v) => pad.t + ih - (Math.max(0, Math.min(v, max)) / max) * ih;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * max);
+  const everyOther = step < 40; // axe trop serré : un libellé sur deux
   const line = points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.mean)}`).join(" ");
   const band =
     points.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.mean + (p.std || 0))}`).join(" ") +
@@ -165,16 +217,14 @@ export function LineChart({
 
   return (
     <div className="viz">
-      <div className="viz-box">
-        <svg viewBox={`0 0 ${W} ${H}`} role="img" onMouseLeave={() => setTip(null)}>
-          {ticks.map((t) => (
-            <g key={t}>
-              <line className="viz-grid" x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} />
-              <text className="viz-axis" x={pad.l - 6} y={y(t) + 4} textAnchor="end">
-                {t.toFixed(2)}
-              </text>
-            </g>
-          ))}
+      <div className="viz-box" ref={ref}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          height={H}
+          role="img"
+          onMouseLeave={() => setTip(null)}
+        >
+          <YAxis ticks={ticks} y={y} left={pad.l} right={W - pad.r} />
           <path d={band} style={{ fill: `var(${color})`, opacity: 0.14 }} />
           <path d={line} fill="none" strokeWidth="2" style={{ stroke: `var(${color})` }} />
           {points.map((p, i) => {
@@ -190,7 +240,7 @@ export function LineChart({
               });
             return (
               <g key={p.label} onMouseEnter={show} onFocus={show} tabIndex={0}>
-                <rect x={x(i) - 22} y={pad.t} width={44} height={ih} fill="transparent" />
+                <rect x={x(i) - step / 2} y={pad.t} width={step} height={ih} fill="transparent" />
                 <circle
                   className="viz-dot"
                   cx={x(i)}
@@ -206,9 +256,11 @@ export function LineChart({
                 >
                   {Number(p.mean).toFixed(2)}
                 </text>
-                <text className="viz-axis" x={x(i)} y={pad.t + ih + 18} textAnchor="middle">
-                  {p.label}
-                </text>
+                {(!everyOther || i % 2 === 0) && (
+                  <text className="viz-axis" x={x(i)} y={pad.t + ih + 18} textAnchor="middle">
+                    {p.label}
+                  </text>
+                )}
               </g>
             );
           })}

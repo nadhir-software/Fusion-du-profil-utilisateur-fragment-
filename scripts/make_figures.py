@@ -16,6 +16,13 @@ Figures produites (PNG 300 dpi + PDF vectoriel pour LaTeX) :
    ⚠ Observation : sur données synthétiques, une source (Reddit) sature déjà la
    métrique → NE valide PAS H2 (plateformes redondantes, pas complémentaires).
    La validation d'H2 requiert l'entraînement LoRA sur données réelles.
+8. ``fig_ablations``          — EXP-02 (nb de sources) et EXP-04 (rang LoRA).
+9. ``fig_dp_tradeoff``        — EXP-05, utilité vs bruit DP σ.
+10. ``fig_reco_campaign``     — EXP-03, P@K / NDCG@K fédéré vs centralisé.
+
+Les figures 5 et 8-10 lisent la dernière campagne réelle
+(``reports/experiments/results_real_*.json``) ; sans campagne, 8-10 ne sont pas
+produites (jamais de valeurs inventées).
 
 Palette Okabe-Ito (catégorielle daltonien-safe, ordre fixe).
 Exécution : ``python scripts/make_figures.py``
@@ -328,11 +335,12 @@ def fig_protocol() -> None:
 
     _box(
         ax,
-        4,
+        2.0,
         8.4,
-        4,
+        8.0,
         1.1,
-        "Données\n(holdout 80 / 20 · seed = 42)",
+        "Données synthétiques · 6 personas · seed = 42\n"
+        "vérité terrain : mots-clés + subreddits du persona",
         "#555555",
         fontsize=10,
     )
@@ -356,7 +364,8 @@ def fig_protocol() -> None:
         3.0,
         10.0,
         1.4,
-        "Métriques : Précision@K · NDCG@K · cohérence-BERT\nROUGE-L · Davies-Bouldin",
+        "Métriques : Précision@5 · NDCG@10 (correspondance souple) · rappel@10\n"
+        "+ métriques exactes · EXP-03 : P@K / NDCG@K de la recommandation",
         "#CC79A7",
         fontsize=10,
     )
@@ -369,13 +378,14 @@ def fig_protocol() -> None:
         0.6,
         7.0,
         1.4,
-        "Comparaison A vs B vs C\ntest de Wilcoxon (validation H1)",
+        "Wilcoxon apparié sur les utilisateurs\n"
+        "H1 non-infériorité (marge 0,05) · H2 · H3",
         "#D55E00",
         fontsize=10,
     )
     _arrow(ax, 6.0, 3.0, 0.6 + 1.4)
 
-    ax.set_title("Protocole expérimental (EXP-01)", fontsize=12, pad=6)
+    ax.set_title("Protocole expérimental (EXP-01..05)", fontsize=12, pad=6)
     fig.tight_layout()
     _save(fig, "fig_protocol")
     plt.close(fig)
@@ -396,34 +406,47 @@ EXP01_CONFIGS = {
 }
 
 
-def load_exp01_results() -> tuple[dict, dict, str] | None:
-    """Dernier ``results_real_*.json`` contenant EXP-01 (métriques souples).
+def load_campaign() -> tuple[dict, str] | None:
+    """Dernière campagne réelle exploitable : ``(payload, légende)`` ou ``None``.
 
-    Renvoie ``({config: [moyennes]}, {config: [écarts-types]}, légende)`` ou
-    ``None`` si aucune campagne réelle exploitable n'existe.
+    Exploitable = EXP-01 avec les métriques souples (les anciens fichiers, à
+    métriques exactes seules, sont ignorés).
     """
     import json
 
     exp_dir = Path(__file__).resolve().parents[1] / "reports" / "experiments"
-    for path in sorted(exp_dir.glob("results_real_*.json"), reverse=True):
+    files = sorted(
+        exp_dir.glob("results_real_*.json"), key=lambda p: p.stem[-16:], reverse=True
+    )
+    for path in files:
         payload = json.loads(path.read_text(encoding="utf-8"))
         exp01 = payload.get("results", {}).get("exp_01", {})
-        if not all(m in exp01.get(c, {}) for c in EXP01_CONFIGS for m in EXP01_METRICS):
-            continue  # ancien format (métriques exactes seules)
-        means, stds = {}, {}
-        for config, label in EXP01_CONFIGS.items():
-            values = [exp01[config][m] for m in EXP01_METRICS]
-            if isinstance(values[0], dict):  # résumé multi-utilisateurs
-                means[label] = [v["mean"] for v in values]
-                stds[label] = [v["std"] for v in values]
-                n = values[0]["n"]
-            else:
-                means[label] = values
-                stds[label] = [0.0] * len(values)
-                n = 1
-        caption = f"{path.name} · n = {n} utilisateur(s) · moyenne ± écart-type"
-        return means, stds, caption
+        if all(m in exp01.get(c, {}) for c in EXP01_CONFIGS for m in EXP01_METRICS):
+            n = len(payload.get("users") or []) or 1
+            return payload, f"{path.name} · n = {n} utilisateur(s)"
     return None
+
+
+def _mean_std(value) -> tuple[float, float]:
+    """``{mean, std}`` (multi-utilisateurs) ou scalaire (un seul utilisateur)."""
+    if isinstance(value, dict):
+        return float(value["mean"]), float(value.get("std") or 0.0)
+    return float(value), 0.0
+
+
+def load_exp01_results() -> tuple[dict, dict, str] | None:
+    """``({config: [moyennes]}, {config: [écarts-types]}, légende)`` d'EXP-01."""
+    loaded = load_campaign()
+    if loaded is None:
+        return None
+    payload, caption = loaded
+    exp01 = payload["results"]["exp_01"]
+    means, stds = {}, {}
+    for config, label in EXP01_CONFIGS.items():
+        pairs = [_mean_std(exp01[config][m]) for m in EXP01_METRICS]
+        means[label] = [m for m, _ in pairs]
+        stds[label] = [sd for _, sd in pairs]
+    return means, stds, f"{caption} · moyenne ± écart-type"
 
 
 def fig_exp_comparison() -> None:
@@ -610,6 +633,166 @@ def fig_fragments_quality(n_users: int = 48, seed: int = 42) -> None:
     print(f"           silhouette par nb de sources : {score_by_n}")
 
 
+# --------------------------------------------------------------------------- #
+# 8-10. Campagnes EXP-02/04/05/03 (RÉEL — dernière campagne, sinon non produites)
+# --------------------------------------------------------------------------- #
+def _ordinal_series(exp: dict, metric: str) -> list[tuple[str, float, float]]:
+    """``[(clé, moyenne, écart-type)]`` triés par valeur numérique de la clé."""
+    return [
+        (key, *_mean_std(exp[key][metric]))
+        for key in sorted(exp, key=float)
+        if exp[key].get(metric) is not None
+    ]
+
+
+def _line_panel(ax, points, xlabel: str, color: str = "#0072B2") -> None:
+    xs = list(range(len(points)))
+    means = [m for _, m, _ in points]
+    stds = [sd for _, _, sd in points]
+    ax.fill_between(
+        xs,
+        [m - sd for m, sd in zip(means, stds)],
+        [m + sd for m, sd in zip(means, stds)],
+        color=color,
+        alpha=0.15,
+        linewidth=0,
+    )
+    ax.plot(
+        xs,
+        means,
+        marker="o",
+        color=color,
+        linewidth=2,
+        markersize=8,
+        markeredgecolor="white",
+    )
+    for x, m in zip(xs, means):
+        ax.annotate(
+            f"{m:.2f}",
+            (x, m),
+            textcoords="offset points",
+            xytext=(0, 9),
+            ha="center",
+            fontsize=9,
+        )
+    ax.set_xticks(xs, [key for key, _, _ in points])
+    ax.set_xlabel(xlabel)
+    ax.set_ylim(0, 1.08)
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+
+
+def fig_ablations() -> None:
+    import matplotlib.pyplot as plt
+
+    loaded = load_campaign()
+    results = loaded[0]["results"] if loaded else {}
+    panels = [
+        ("exp_02", "Nombre de sources fédérées (EXP-02)"),
+        ("exp_04", "Rang r de l\u2019adaptateur LoRA (EXP-04)"),
+    ]
+    if not any(exp_id in results for exp_id, _ in panels):
+        print("[figure] fig_ablations : aucune campagne réelle — non produite")
+        return
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4.2), sharey=True)
+    for ax, (exp_id, xlabel) in zip(axes, panels):
+        if exp_id in results:
+            _line_panel(ax, _ordinal_series(results[exp_id], "soft_ndcg_at_10"), xlabel)
+        else:
+            ax.set_visible(False)
+    axes[0].set_ylabel("NDCG@10 (souple)")
+    fig.suptitle(
+        "Ablations : nombre de sources et rang LoRA\n"
+        f"{loaded[1]} · moyenne ± écart-type",
+        fontsize=10,
+    )
+    fig.tight_layout()
+    _save(fig, "fig_ablations")
+    plt.close(fig)
+
+
+def fig_dp_tradeoff() -> None:
+    import matplotlib.pyplot as plt
+
+    loaded = load_campaign()
+    exp05 = loaded[0]["results"].get("exp_05") if loaded else None
+    if not exp05:
+        print("[figure] fig_dp_tradeoff : aucune campagne réelle — non produite")
+        return
+    fig, ax = plt.subplots(figsize=(7.4, 4.4))
+    _line_panel(
+        ax,
+        _ordinal_series(exp05, "utility_ndcg_at_10"),
+        "Écart-type σ du bruit gaussien ajouté à θ_global (axe ordinal)",
+    )
+    ax.set_ylabel("Utilité (NDCG@10 souple)")
+    ax.set_title(
+        "Compromis confidentialité / utilité (EXP-05)\n"
+        f"{loaded[1]} · moyenne ± écart-type",
+        fontsize=10,
+    )
+    fig.tight_layout()
+    _save(fig, "fig_dp_tradeoff")
+    plt.close(fig)
+
+
+RECO_METRICS = (
+    "precision_at_5",
+    "precision_at_10",
+    "precision_at_20",
+    "ndcg_at_5",
+    "ndcg_at_10",
+    "ndcg_at_20",
+)
+
+
+def fig_reco_campaign() -> None:
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    loaded = load_campaign()
+    exp03 = loaded[0]["results"].get("exp_03") if loaded else None
+    if not exp03:
+        print("[figure] fig_reco_campaign : aucune campagne réelle — non produite")
+        return
+    configs = (("federated", "fédéré"), ("centralized", "centralisé"))
+    metrics = [
+        m for m in RECO_METRICS if all(m in exp03.get(c, {}) for c, _ in configs)
+    ]
+    labels = [
+        m.replace("precision_at_", "P@").replace("ndcg_at_", "NDCG@") for m in metrics
+    ]
+    x = np.arange(len(metrics))
+    w = 0.38
+    fig, ax = plt.subplots(figsize=(8.0, 4.6))
+    for i, (config, label) in enumerate(configs):
+        pairs = [_mean_std(exp03[config][m]) for m in metrics]
+        bars = ax.bar(
+            x + (i - 0.5) * w,
+            [m for m, _ in pairs],
+            w,
+            yerr=[sd for _, sd in pairs],
+            capsize=3,
+            color=CONFIG_COLORS[label],
+            label=label,
+        )
+        ax.bar_label(bars, fmt="%.2f", padding=3, fontsize=8)
+    ax.set_xticks(x, labels)
+    ax.set_ylim(0, 1.12)
+    ax.set_ylabel("Score")
+    ax.set_title(
+        "Qualité de recommandation à partir des profils générés (EXP-03)\n"
+        f"{loaded[1]} · catalogue étiqueté par persona",
+        fontsize=10,
+    )
+    for spine in ("top", "right"):
+        ax.spines[spine].set_visible(False)
+    ax.legend(frameon=False, fontsize=9)
+    fig.tight_layout()
+    _save(fig, "fig_reco_campaign")
+    plt.close(fig)
+
+
 def main() -> None:
     import matplotlib
 
@@ -625,7 +808,10 @@ def main() -> None:
     fig_exp_comparison()
     fig_similarity_matrix()
     fig_fragments_quality()
-    print(f"\n{7} figures générées dans {FIG_DIR}/ (PNG + PDF).")
+    fig_ablations()
+    fig_dp_tradeoff()
+    fig_reco_campaign()
+    print(f"\nFigures générées dans {FIG_DIR}/ (PNG + PDF).")
 
 
 if __name__ == "__main__":

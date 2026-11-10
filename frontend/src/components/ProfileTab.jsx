@@ -6,8 +6,33 @@ import { Icon, Spinner, Notice, EmptyState, Chips } from "./ui.jsx";
 const short = (h) => (h && h.startsWith("demo_") ? h : `${(h || "").slice(0, 10)}…`);
 const PAGE_SIZE = 60;
 
-export default function ProfileTab() {
-  const [userHash, setUserHash] = useState("");
+const FIELD_LABELS = {
+  headline: "Titre",
+  sector: "Secteur",
+  seniority: "Séniorité",
+  skills: "Compétences",
+};
+
+// Profil professionnel : champs lisibles (texte ou pastilles), pas de JSON brut.
+function ProfessionalFields({ data }) {
+  const entries = Object.entries(data || {}).filter(([, v]) =>
+    Array.isArray(v) ? v.length : v
+  );
+  if (!entries.length) return <p className="muted">Aucune donnée professionnelle.</p>;
+  return (
+    <dl className="fields">
+      {entries.map(([key, value]) => (
+        <div key={key}>
+          <dt>{FIELD_LABELS[key] || key}</dt>
+          <dd>{Array.isArray(value) ? <Chips items={value.map(String)} /> : String(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export default function ProfileTab({ onNavigate, selectedHash = "", onSelectHash }) {
+  const [userHash, setUserHash] = useState(selectedHash);
   const [profile, setProfile] = useState(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -31,6 +56,7 @@ export default function ProfileTab() {
 
   useEffect(() => {
     refreshList();
+    if (selectedHash) load(selectedHash); // retour sur l'onglet : profil conservé
   }, []);
 
   useEffect(() => {
@@ -45,6 +71,7 @@ export default function ProfileTab() {
     try {
       setProfile(await api.getProfile(hash));
       setUserHash(hash);
+      onSelectHash?.(hash);
     } catch (e) {
       setError(e.message.includes("404") ? "Profil introuvable." : e.message);
     } finally {
@@ -203,7 +230,7 @@ export default function ProfileTab() {
                     >
                       <span className="pi-hash">{short(p.user_hash)}</span>
                       <span className="pi-meta">
-                        {[p.sector, (p.interests || [])[0]]
+                        {[p.sector, ...(p.interests || []).slice(0, 3)]
                           .filter(Boolean)
                           .join(" · ")}
                       </span>
@@ -217,7 +244,7 @@ export default function ProfileTab() {
                       disabled={pageSafe === 0}
                       onClick={() => setPage(pageSafe - 1)}
                     >
-                      <Icon name="refresh" size={13} /> Précédent
+                      Précédent
                     </button>
                     <span className="muted">
                       Page {pageSafe + 1} / {pageCount}
@@ -264,10 +291,18 @@ export default function ProfileTab() {
         <input
           className="input"
           placeholder="Hash utilisateur (SHA-256)"
+          list="profile-hashes"
           value={userHash}
           onChange={(e) => setUserHash(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && load()}
         />
+        <datalist id="profile-hashes">
+          {available.map((p) => (
+            <option key={p.user_hash} value={p.user_hash}>
+              {(p.interests || []).slice(0, 3).join(", ")}
+            </option>
+          ))}
+        </datalist>
         <button className="btn secondary" onClick={() => load()} disabled={loading}>
           {loading ? <Spinner /> : <Icon name="refresh" size={15} />}
           {loading ? "Chargement…" : "Charger le profil"}
@@ -286,6 +321,20 @@ export default function ProfileTab() {
       )}
 
       {profile && (
+        <div className="profile-actions">
+          <span className="muted">
+            Profil <code>{short(profile.user_hash)}</code>
+            {profile.profile_version ? ` · ${profile.profile_version}` : ""}
+          </span>
+          {onNavigate && (
+            <button className="btn" onClick={() => onNavigate("reco")}>
+              <Icon name="reco" size={15} /> Voir ses recommandations
+            </button>
+          )}
+        </div>
+      )}
+
+      {profile && (
         <div className="grid-3">
           <div className="card">
             <h3>Centres d'intérêt</h3>
@@ -298,13 +347,7 @@ export default function ProfileTab() {
           </div>
           <div className="card">
             <h3>Profil professionnel</h3>
-            {profile.professional && Object.keys(profile.professional).length ? (
-              <pre className="json">
-                {JSON.stringify(profile.professional, null, 2)}
-              </pre>
-            ) : (
-              <p className="muted">Aucune donnée professionnelle.</p>
-            )}
+            <ProfessionalFields data={profile.professional} />
           </div>
           <div className="card">
             <h3>Consommation</h3>

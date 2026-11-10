@@ -120,3 +120,35 @@ def test_build_profiles_from_reviews(tmp_path):
     assert profile["interests"]  # mots-clés extraits des avis
     # RAM effacée après traitement (aucun buffer résiduel)
     assert SessionBuffer._registry == {}
+
+
+def test_review_profiles_rank_distinctive_words_and_clean_text(tmp_path):
+    from maha_these.data_ingestion.review_profiles import build_profiles_from_reviews
+
+    def review(user, asin, text):
+        return {"user_id": user, "parent_asin": asin, "title": "", "text": text}
+
+    recs = [
+        review("U1", "T1", "Great &quot;tea&quot; truly great<br />jasmine"),
+        review("U1", "T1", "great loose leaf tea"),
+        review("U2", "D1", "great treats, dog loves it"),
+        review("U2", "D1", "great dog box"),
+        review("U3", "T1", "great tea and treats, really jasmine"),
+        review("U3", "D1", "great dog chews, leaf"),
+    ]
+    path = tmp_path / "reviews.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in recs) + "\n", encoding="utf-8")
+    catalog = {
+        "T1": {"name": "Tea Box", "category": "tea"},
+        "D1": {"name": "Dog Box", "category": "pets"},
+    }
+
+    profiles = build_profiles_from_reviews(
+        path, catalog, max_records=100, max_users=10, min_reviews=2
+    )
+    tea_lover = profiles[0]["interests"]
+
+    assert tea_lover[0] == "tea"  # nom de l'item + avis : signal le plus net
+    assert "great" not in tea_lover  # formule commune à tous les avis
+    assert "quot" not in tea_lover and "truly" not in tea_lover  # HTML / adverbe
+    assert "loose" not in tea_lover  # employé par un seul utilisateur

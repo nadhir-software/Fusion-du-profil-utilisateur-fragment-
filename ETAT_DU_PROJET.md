@@ -12,18 +12,20 @@
 
 ## 1. Résumé exécutif
 
-Le système complet (5 couches) est **entièrement échafaudé et câblé de bout en
-bout**. Le cœur non-ML (anonymisation, tampon RAM, orchestration, agrégation
-FedAvg, API REST, store de profils, métriques, dashboard React) est
-**fonctionnel et testé**. Les composants qui dépendent de la pile ML lourde
-(entraînement LoRA sur Mistral-7B, embeddings Sentence-BERT, génération de
-profil par LLM) sont **codés selon les API réelles** mais **non exécutés dans
-cet environnement** (pas de GPU/torch/modèles ici).
+Le système complet (5 couches) est **câblé de bout en bout et exécuté** :
+entraînement QLoRA de Mistral-7B sur GPU 8 Go (RTX 4060 Laptop), agrégation
+fédérée, génération des profils par le LLM adapté, recommandation
+Sentence-BERT, API REST et dashboard React. L'évaluation scientifique
+(EXP-01..05, utilisateurs synthétiques, tests de Wilcoxon appariés) est menée
+par un runner unique avec reprise ; ses chiffres sont publiés dans
+`reports/experiments/RESULTS.md`, **généré** depuis le JSON brut de la
+campagne (voir §13).
 
-**Statut global :** Phase 1 (multisources) terminée au niveau structure + tests ;
-Phase 2/3 câblées, en attente d'exécution sur machine équipée (GPU + identifiants).
+**Statut global :** Phases 0-2 réalisées ; Phase 3 (évaluation) exécutée sur
+GPU — résultats et limites au §13. Seul le crawling réel (identifiants Reddit,
+consentement) reste hors du périmètre évalué (décision #8).
 
-**Qualité :** `90+ tests passent, 2 skippés` (les 2 skips = tests d'intégration
+**Qualité :** `110 tests passent, 2 skippés` (les 2 skips = tests d'intégration
 volontairement marqués skip). `ruff` + `black` clean. CI GitHub Actions en place.
 
 **Mise à jour du 2026-11-09 — validation :** protocole d'évaluation de la voie
@@ -99,7 +101,7 @@ Légende de statut utilisée ci-dessous :
 |---|---|---|
 | `data_generation/synthetic.py` | ✅ testé | Générateur multi-plateformes (6 personas, seed fixe) + crawlers synthétiques |
 | `data_ingestion/amazon_reviews.py` | ✅ testé | Catalogue produits depuis Amazon Reviews 2023 (dataset public de recherche) |
-| `data_ingestion/review_profiles.py` | ✅ | Profils dérivés des avis publics |
+| `data_ingestion/review_profiles.py` | ✅ testé | Profils dérivés des avis publics — mots-clés classés par TF-IDF sur la population, texte nettoyé (HTML) |
 
 ### Couche 1 — Crawling · `src/maha_these/layer1_crawling/`
 | Module | Statut | Rôle |
@@ -147,7 +149,8 @@ Légende de statut utilisée ci-dessous :
 | `routers/profile.py` | ✅ | `GET /profile/{hash}` |
 | `routers/recommend.py` | ✅ testé live | `POST /recommend/user` + `/campaign` — embeddings réels |
 | `routers/segments.py` | ✅ | `GET /profiles/segments` |
-| `routers/evaluate.py` | ✅ (placeholder) | `GET /evaluate/comparison` |
+| `routers/evaluate.py` | ✅ testé | `GET /evaluate/comparison` — dernière campagne réelle : moyenne ± écart-type, hypothèses, EXP-02..05 |
+| `catalog_service.py` | ✅ testé | Catalogue Amazon multi-catégories en cache ; un titre vendu sous plusieurs ASIN n'est recommandé qu'une fois |
 | `routers/dev.py` | ✅ | `POST/DELETE /dev/seed` — profils de démo (DEV ONLY) |
 | `schemas.py`, `dependencies.py` | ✅ | Validation Pydantic + injection |
 
@@ -169,10 +172,17 @@ via `POST /api/v1/crawl`.
 | `mlflow_tracker.py` | ✅ wrapper (⚙️ requiert mlflow à l'usage) |
 
 ### Dashboard React · `frontend/`
-✅ **compile** (`vite build` OK) · 4 onglets · client API · thème clair/sombre.
-- Onglet **Profil** + vue segments : ✅ fonctionnent (avec profils en RAM).
-- Onglets **Recommandation** / **Ciblage** : ✅ fonctionnent (Sentence-BERT
-  installé, endpoints testés en live).
+✅ **compile** (`vite build` OK) · 5 onglets · client API · thème clair/sombre
+(bascule manuelle) · lien direct par onglet (`/#eval`) · mise en page mobile
+vérifiée (390 px, aucun débordement) · parcours complet testé dans Edge.
+- **Vue d'ensemble** : architecture 5 couches, indicateurs, chargement de
+  profils réels en un clic.
+- **Profil** : registre RAM navigable ; profil sélectionné partagé avec
+  l'onglet Recommandation.
+- **Recommandation** / **Ciblage** : ✅ (Sentence-BERT) ; segments décrits par
+  leurs intérêts dominants.
+- **Évaluation** : verdicts H1/H2/H3, graphiques moyenne ± écart-type
+  (SVG dessinés à la largeur réelle, lisibles sur mobile).
 
 ---
 
@@ -183,12 +193,13 @@ via `POST /api/v1/crawl`.
 - Anonymisation, tampon RAM, isolation de session, orchestration
 - Agrégation FedAvg (numérique, **testée**), store de profils (mémoire + Redis)
 - **Moteur de recommandation** : content-based + clustering (Sentence-BERT), testé live
-- Dashboard React (build + 4 onglets : Profil, Reco, Ciblage, Évaluation)
+- Dashboard React (build + 5 onglets : Vue d'ensemble, Profil, Reco, Ciblage, Évaluation)
 - Métriques : precision@K, ndcg@K, privacy, cohérence sémantique
+- **Entraînement QLoRA Mistral-7B + génération des profils** (pile `[ai]`
+  complète : torch 2.6 + CUDA 12.4, transformers, peft, trl, bitsandbytes) —
+  campagnes EXP-01..05 exécutées sur GPU 8 Go
 
-**⚙️ Reste à installer `pip install peft trl datasets accelerate`** (entraînement)
-- Entraînement LoRA local + génération de profil par LLM (Mistral-7B)
-- Métrique ROUGE (`rouge-score`)
+**⚙️ Non installé** : métrique ROUGE (`rouge-score`), non utilisée par les campagnes.
 
 **⚙️ Nécessite `pip install -e ".[crawl]"`** (praw, playwright, bs4)
 - Crawling réel Reddit/LinkedIn/Amazon (+ `playwright install chromium` + identifiants)
@@ -237,17 +248,20 @@ Détails : `RUNBOOK.md` §8.
 
 ## 8. Tests & qualité
 
-- **50 tests passent, 2 skippés** (`pytest -q`). Les 2 skips = tests d'intégration
+- **110 tests passent, 2 skippés** (`pytest -q`). Les 2 skips = tests d'intégration
   volontairement marqués skip (pipeline complet / qualité reco). Les tests `torch`
-  (FedAvg numérique, round-trip Δθ) passent désormais (torch installé).
+  (FedAvg numérique, round-trip Δθ, application des poids LoRA) passent (torch installé).
 - **Invariants de confidentialité couverts sans pile ML** : anonymisation (no PII),
   isolation/effacement du `SessionBuffer`, `TrainerOutput` ne porte que des Δθ,
   crawlers n'écrivent qu'en RAM, store RAM.
 - `ruff` + `black` : clean. **CI** : `.github/workflows/ci.yml` (Python 3.11 + 3.12).
 
 Fichiers de test : `tests/unit/` (anonymizer, session_buffer, orchestrator,
-linkedin/amazon crawlers, fedavg, lora_export, api_endpoints, pipeline,
-profile_store) + `tests/integration/` (skippés — pipeline complet / qualité reco).
+linkedin/amazon crawlers, fedavg/FedProx, lora_export, api_endpoints, pipeline,
+profile_store, profile_generator, prompt_format, profile_metrics, statistics,
+no_disk_writes, run_all_experiments, summarize_results, evaluate_api,
+catalog_service, heuristic_profile, amazon_reviews…) + `tests/integration/`
+(skippés — pipeline complet / qualité reco).
 
 ---
 
@@ -279,13 +293,13 @@ Frontend : `cd frontend && npm install` (Node ≥ 18).
 | **0 — Fondation** | Reddit + LLM+LoRA+FedAvg + métriques | ✅ (structure) — exécution ML à relancer |
 | **1 — Multisources** | Crawlers LinkedIn/Amazon, anonymiseur, silos, baselines, tests | ✅ crawlers + anonymiseur + **RAM** + tests ; baselines 🚧 |
 | **2 — Reco + API** | Sentence-BERT, content-based, API 7 endpoints, dashboard, MLflow | ✅ API + dashboard React + **reco active** (Sentence-BERT, testée) ; MLflow wrapper ✅ |
-| **3 — Science + Pub** | EXP-01..04, LLM matching, clustering, rédaction | ⚙️/🚧 câblé, à exécuter |
+| **3 — Science + Pub** | EXP-01..04, LLM matching, clustering, rédaction | ✅ EXP-01..05 exécutées sur GPU (§13) ; rédaction en cours (`REDACTION.md`) |
 
 ---
 
 ## 12. Ce qui reste à faire (par priorité)
 
-1. **Exécuter le pipeline réel** sur machine GPU (RUNBOOK) : valider crawl→train→profil.
+1. ~~Exécuter le pipeline réel sur GPU~~ — ✅ **Fait** (entraînement → agrégation → profil → campagnes, §13). Reste : crawling réel (identifiants Reddit + consentement), hors périmètre évalué.
 2. ~~Onglets Reco/Ciblage (sentence-transformers)~~ — ✅ **Fait** (installé, testé live).
 3. ~~`evaluation/baselines.py` + EXP-01~~ — ✅ **Fait** (fragment_plan testé, harnais comparatif). Reste à exécuter avec l'entraînement réel.
 4. ~~EXP-02/03/04/05~~ ✅ **Fait** — les 5 campagnes ont un runner testé ; DP câblé dans l'agrégation.
@@ -293,6 +307,13 @@ Frontend : `cd frontend && npm install` (Node ≥ 18).
 6. **`mcp_client.py`** : brancher le transport MCP (LinkedIn/Reddit) — optionnel, hors périmètre de validation (ne pas le revendiquer dans la thèse s'il n'est pas branché).
 7. ~~CI Node~~ ✅ **Fait** — job `frontend` (npm ci + `npm run build`) ajouté au workflow.
 8. ~~Nettoyage `dashboard/` (Streamlit)~~ ✅ **Fait** — supprimé (remplacé par `frontend/` React).
+9. **DP formelle** : EXP-05 ajoute un bruit gaussien à θ_global **sans écrêtage
+   ni comptabilité de la confidentialité** — étude de sensibilité, pas une
+   garantie (ε, δ). Pour une garantie : écrêtage des Δθ par client + accountant
+   (DP-FedAvg, McMahan et al. 2018). À formuler ainsi dans la thèse.
+10. **Variance de génération** : les sondes sont échantillonnées (T = 0,7) ;
+    évaluer chaque configuration sur plusieurs générations (ou en décodage
+    glouton) réduirait le bruit de mesure, surtout pour EXP-05 aux faibles σ.
 
 ---
 
