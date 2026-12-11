@@ -104,6 +104,17 @@ Recommandation + ciblage marketing
 
 Ouvrir PowerShell dans le dossier du projet.
 
+Pour installer les dépendances du mode léger, compiler le dashboard et lancer
+l'API et l'interface automatiquement sous Windows, exécuter depuis la racine :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+Le script utilise Python 3.11/3.12 et Node.js 18+. Si l'un manque, il affiche
+et ouvre les pages officielles de téléchargement. Les extras IA et crawling
+du pipeline réel restent optionnels ; voir la section correspondante ci-dessous.
+
 ### 1. Vérifier Python et Node
 
 ```powershell
