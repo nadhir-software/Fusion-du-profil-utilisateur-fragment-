@@ -1,140 +1,534 @@
-# Maha These — Fusion Fédérée de Profils Utilisateurs + Recommandation Marketing
+# Maha These
 
-Système de profilage utilisateur **fédéré** (multi-plateformes, préservant la
-confidentialité) et de **recommandation marketing**, développé dans le cadre
-d'une thèse de doctorat (Maha Rammeh · Pr. Ahmed Hadj Kacem · ReDCAD, FSEG Sfax).
+## Profilage utilisateur fédéré et recommandation marketing
 
-Architecture en 5 couches : crawling multi-plateformes → fragmentation fédérée
-(LLM + LoRA) → agrégation (FedAvg) & profil global → moteur de recommandation
-→ API REST + dashboard.
+Maha These est une application de thèse qui combine plusieurs sources utilisateur,
+l'entraînement LoRA fédéré, l'agrégation des poids, la génération de profils et
+les recommandations marketing. Elle a été développée par Maha Rammeh sous la
+direction du Pr. Ahmed Hadj Kacem, ReDCAD, FSEG Sfax.
 
-> **Principe fondateur — ne pas enregistrer les données.** Les données
-> collectées ne sont **jamais** écrites sur disque (ni base, ni CSV, ni JSON,
-> ni cache). Elles transitent uniquement en RAM via un `SessionBuffer` isolé
-> par session, sont anonymisées immédiatement (SHA-256 + masquage PII), et
-> seuls des artefacts dérivés quittent la session : les Δθ (poids LoRA) vers
-> l'agrégateur fédéré, et le profil final anonymisé.
+> Principe fondateur : les données brutes ne sont jamais enregistrées sur disque.
+> Elles transitent en mémoire dans un `SessionBuffer`, sont anonymisées avec
+> SHA-256 et masquage des PII, puis sont effacées à la fin de la session.
 
-## Mise en place
+## Sommaire
 
-1. Créer l'environnement virtuel:
+- [Fonctionnalités](#fonctionnalités)
+- [Architecture](#architecture)
+- [Prérequis](#prérequis)
+- [Installation depuis zéro](#installation-depuis-zéro)
+- [Lancer l'application légère](#lancer-lapplication-légère)
+- [Peupler le dashboard](#peupler-le-dashboard)
+- [Lancer le pipeline réel](#lancer-le-pipeline-réel)
+- [Lancer les campagnes expérimentales](#lancer-les-campagnes-expérimentales)
+- [Tests](#tests)
+- [Build du dashboard](#build-du-dashboard)
+- [Variables d'environnement](#variables-denvironnement)
+- [Dépannage](#dépannage)
+- [Documentation associée](#documentation-associée)
 
-```powershell
-"C:/Users/Nadhir bh/AppData/Local/Programs/Python/Python311/python.exe" -m venv .venv
+## Fonctionnalités
+
+- Collecte multi-plateformes : Reddit, LinkedIn et Amazon.
+- Anonymisation immédiate et tampon RAM isolé par session.
+- Fragmentation LoRA/QLoRA : un adaptateur entraîné par plateforme.
+- Agrégation FedAvg, FedProx, Secure Aggregation et confidentialité différentielle.
+- Génération d'un profil utilisateur unifié.
+- Recommandation content-based avec Sentence-BERT.
+- Segmentation marketing et ciblage de campagnes.
+- API FastAPI et dashboard React/Vite.
+- Campagnes scientifiques EXP-01 à EXP-05 et tests statistiques.
+
+## Architecture
+
+```text
+Crawlers multi-plateformes
+         |
+         v
+Anonymisation + SessionBuffer RAM
+         |
+         v
+Prétraitement + fragments F1/F2/F3
+         |
+         v
+Entraînement local LoRA/QLoRA
+         |
+         v
+Poids Delta theta
+         |
+         v
+FedAvg / FedProx / Secure Aggregation
+         |
+         v
+Profil global anonymisé
+         |
+         v
+API FastAPI <----> Dashboard React
+         |
+         v
+Recommandation + ciblage marketing
 ```
 
-2. Activer l'environnement:
+| Couche | Emplacement | Rôle |
+|---|---|---|
+| Cœur | `src/maha_these/core/` | agents, Pydantic, anonymisation, RAM |
+| Couche 1 | `src/maha_these/layer1_crawling/` | collecte Reddit, LinkedIn, Amazon |
+| Couche 2 | `src/maha_these/layer2_federated/` | fragments, LoRA, entraînement |
+| Couche 3 | `src/maha_these/layer3_profile/` | agrégation, profil, store RAM |
+| Couche 4 | `src/maha_these/layer4_recommendation/` | embeddings et recommandation |
+| Couche 5 | `src/maha_these/layer5_api/` | API FastAPI |
+| Évaluation | `evaluation/` | métriques, baselines, expériences |
+| Dashboard | `frontend/` | interface React/Vite |
+
+## Prérequis
+
+### Pour le mode léger : API, dashboard et recommandations
+
+- Windows, Linux ou macOS
+- Python 3.11 ou 3.12
+- Node.js 18 ou supérieur
+- npm
+- environ 2 Go d'espace disque
+- Git optionnel pour cloner le dépôt
+
+### Pour le pipeline réel
+
+- GPU NVIDIA recommandé : 8 Go VRAM minimum
+- 16 Go RAM recommandés
+- dépendances `[ai]`
+- dépendances `[crawl]`
+- identifiants Reddit
+- token HuggingFace et licence acceptée pour Mistral-7B
+
+## Installation depuis zéro
+
+Ouvrir PowerShell dans le dossier du projet.
+
+### 1. Vérifier Python et Node
+
+```powershell
+python --version
+node --version
+npm --version
+```
+
+Python doit être en version 3.11 ou 3.12. Node.js doit être en version 18 ou
+supérieure.
+
+### 2. Créer l'environnement virtuel Python
+
+```powershell
+python -m venv .venv
+```
+
+Si Python n'est pas reconnu, utiliser le chemin complet installé sur la machine,
+par exemple :
+
+```powershell
+& "C:\Users\NOM_UTILISATEUR\AppData\Local\Programs\Python\Python311\python.exe" -m venv .venv
+```
+
+### 3. Autoriser l'environnement pour la session PowerShell
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
+```
+
+Puis activer :
 
 ```powershell
 .\.venv\Scripts\Activate.ps1
 ```
 
-3. Installer les dépendances:
+Le prompt doit commencer par `(.venv)`.
+
+Si PowerShell bloque encore les scripts, activer uniquement pour la session avec :
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
+```
+
+### 4. Installer le projet de base
 
 ```powershell
 python -m pip install --upgrade pip
-pip install -r requirements.txt -r requirements-dev.txt
+python -m pip install -e ".[dev]"
 ```
 
-Pour la pile IA complète, installez aussi:
+Cette commande installe le package `maha_these`, les dépendances nécessaires à
+l'API, les outils de test et les bibliothèques scientifiques de base.
+
+### 5. Installer le dashboard
 
 ```powershell
-pip install -r requirements-ai.txt
+cd frontend
+npm install
+cd ..
 ```
 
-4. Enregistrer le noyau Jupyter:
+### 6. Configurer les variables d'environnement
 
 ```powershell
-python -m ipykernel install --user --name maha_these --display-name "Python (maha_these)"
+Copy-Item .env.example .env
 ```
 
-5. Lancer Jupyter Lab:
+Pour le mode léger, aucune valeur secrète n'est obligatoire. Le fichier peut
+conserver les valeurs factices. Pour Reddit ou HuggingFace, renseigner les vraies
+valeurs comme expliqué plus loin.
+
+## Lancer l'application légère
+
+Ce mode lance l'API, le dashboard et les recommandations sans crawler réel ni
+entraînement GPU.
+
+### Terminal 1 : API FastAPI
+
+Depuis la racine du projet, environnement `.venv` activé :
 
 ```powershell
-jupyter lab
+python -m uvicorn maha_these.layer5_api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Pour les couches spécialisées, installez les extras correspondants :
+Vérifier :
+
+- API : http://127.0.0.1:8000
+- Documentation Swagger : http://127.0.0.1:8000/docs
+- Santé : http://127.0.0.1:8000/health
+
+Réponse attendue de `/health` :
+
+```json
+{"status":"ok"}
+```
+
+### Terminal 2 : dashboard React
 
 ```powershell
-pip install -e ".[ai]"          # LLM + LoRA + FedAvg + Sentence-BERT
-pip install -e ".[crawl]"       # PRAW + Playwright + BeautifulSoup
+cd frontend
+npx vite --host 127.0.0.1 --port 5173
 ```
 
-Le dashboard est une application **React (Vite)** dans `frontend/` — voir
-`frontend/README.md` (`npm install` puis `npm run dev`).
+Le dashboard est disponible sur http://127.0.0.1:5173.
 
-## Architecture (5 couches)
-
-Le code des couches vit dans le package installable `maha_these` :
-
-- `src/maha_these/core/` — abstractions communes : `BaseAgent`,
-  `OrchestrationAgent` (Workflow Manager), modèles Pydantic, `DataAnonymizer`
-  (SHA-256 + nettoyage PII), et **`SessionBuffer`** (tampon RAM isolé par
-  session — aucune écriture disque).
-- `src/maha_these/layer1_crawling/` — **Couche 1** : crawlers Reddit /
-  LinkedIn / Amazon, `RateLimiter`, client MCP. Chaque crawler anonymise
-  immédiatement puis **stream** les données dans le `SessionBuffer` (RAM).
-- `src/maha_these/layer2_federated/` — **Couche 2** : prétraitement,
-  fragments HuggingFace, config LoRA, `TrainerAgent`, export des Δθ.
-- `src/maha_these/layer3_profile/` — **Couche 3** : `FederatedAggregator`
-  (FedAvg / FedProx / Secure Aggregation + DP), `ProfileGenerator`,
-  `ProfileStore` (registre RAM).
-- `src/maha_these/layer4_recommendation/` — **Couche 4** : encodeur
-  Sentence-BERT, content-based, LLM matching, clustering de segments.
-- `src/maha_these/layer5_api/` — **Couche 5** : application FastAPI et routeurs.
-
-Autres répertoires (racine du dépôt) :
-
-- `config/` — `config.yaml`, `platforms.yaml`, `experiments.yaml`.
-- `evaluation/` — baselines, métriques, campagnes EXP-01..05, tracking MLflow.
-- `frontend/` — dashboard **React + Vite** (5 onglets) consommant l'API REST.
-- `tests/` — tests unitaires (dont invariants de confidentialité) + intégration.
-- `data/` — **rien n'est persisté** : données brutes ET profils générés
-  vivent uniquement en RAM (`SessionBuffer` + `ProfileStore` en mémoire) et
-  sont effacés en fin de session. Pour partager les profils entre process /
-  workers sans disque, un backend **Redis RAM-only** est activable via
-  `PROFILE_STORE_BACKEND=redis` (voir RUNBOOK §8).
-- `models/` — modèle de base + poids LoRA (gitignorés — seuls artefacts disque).
-
-### Lancer les services
+Alternative habituelle :
 
 ```powershell
-# API REST (port 8000)
-uvicorn maha_these.layer5_api.main:app --reload
-
-# Dashboard React (port 5173) — dans un autre terminal
-cd frontend; npm install; npm run dev
-
-# Tests
-pytest
+npm run dev
 ```
 
-### Dashboard
+Dans ce cas, Vite utilise normalement l'adresse http://localhost:5173.
 
-| Onglet | Rôle |
-|---|---|
-| **Vue d'ensemble** | architecture 5 couches, indicateurs, garanties de confidentialité, chargement de 50 profils réels (avis Amazon) en un clic |
-| **Profil** | registre RAM navigable, profil unifié (intérêts, professionnel, consommation), lien direct vers ses recommandations |
-| **Recommandation** | Axe 1 — items réels du catalogue Amazon Reviews 2023 pour un profil (Sentence-BERT, doublons de titres écartés) |
-| **Ciblage marketing** | Axe 2 — segments affinitaires d'une campagne, intérêts dominants de chaque segment, exemples prêts à l'emploi |
-| **Évaluation** | dernière campagne réelle : verdicts H1/H2/H3, moyenne ± écart-type, courbes EXP-02/04/05, EXP-03 |
+## Peupler le dashboard
 
-Thème clair/sombre, lien direct par onglet (`/#eval`), mise en page mobile.
+Le registre des profils est en mémoire. Il est vidé au redémarrage de l'API.
 
-### Statut de développement
+### Option A : profils de démonstration
 
-- **Phases 0-2** (réalisées) : 5 couches câblées de bout en bout, API +
-  dashboard React, moteur de recommandation actif (Sentence-BERT), FedAvg /
-  FedProx / Secure Aggregation (masquage par paires) / DP.
-- **Validation** : invariants de confidentialité testés (anonymisation, RAM
-  only, **aucune écriture disque** sur un pipeline complet) ; pipeline ML réel
-  exécuté (QLoRA Mistral-7B sur GPU 8 Go, LoRA Qwen 0.5B sur CPU).
-- **Phase 3** : campagnes EXP-01..05 multi-utilisateurs avec tests de
-  Wilcoxon (`scripts/run_all_experiments.py --n-per-persona N`) ; le rapport
-  chiffré est **généré** depuis le JSON brut de la campagne
-  (`scripts/summarize_results.py` → `reports/experiments/RESULTS.md`), les
-  figures par `scripts/make_figures.py`.
+Depuis Swagger ou PowerShell :
 
-État détaillé : [`ETAT_DU_PROJET.md`](ETAT_DU_PROJET.md) · exécution :
-[`RUNBOOK.md`](RUNBOOK.md).
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/dev/seed"
+```
+
+Cette requête ajoute les profils de démonstration au registre RAM.
+
+### Option B : profils synthétiques
+
+```powershell
+$body = @{ count = 20; seed = 42 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/dev/synthetic" `
+  -ContentType "application/json" -Body $body
+```
+
+Ces profils sont reproductibles et ne proviennent d'aucun scraping réel.
+
+### Option C : vrais profils dérivés d'avis Amazon publics
+
+Dans le dashboard, ouvrir la Vue d'ensemble puis cliquer sur
+**Charger 50 profils réels**.
+
+Cette option télécharge/charge les données nécessaires depuis le catalogue
+Amazon Reviews 2023 configuré dans `.env`. Elle ne lance aucun entraînement
+LoRA et ne stocke aucune donnée brute sur disque.
+
+## Lancer les campagnes légères
+
+Le mode smoke vérifie le câblage complet mais ne produit pas de résultats
+scientifiques.
+
+```powershell
+python scripts/run_all_experiments.py --mode smoke --n-per-persona 1
+```
+
+Les résultats dérivés sont écrits dans `reports/experiments/`.
+
+## Lancer le pipeline réel
+
+Le pipeline complet nécessite les extras IA et crawling.
+
+### 1. Installer la pile IA
+
+```powershell
+python -m pip install -e ".[ai]"
+```
+
+Pour utiliser CUDA sous Windows, installer d'abord PyTorch avec CUDA 12.4 :
+
+```powershell
+python -m pip install --index-url https://download.pytorch.org/whl/cu124 "torch>=2.4,<2.7"
+python -m pip install -e ".[ai]"
+```
+
+Vérifier CUDA :
+
+```powershell
+python -c "import torch; print('CUDA:', torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU')"
+```
+
+### 2. Installer les crawlers
+
+```powershell
+python -m pip install -e ".[crawl]"
+python -m playwright install chromium
+```
+
+### 3. Configurer Reddit
+
+Créer une application Reddit de type `script`, puis renseigner `.env` :
+
+```dotenv
+REDDIT_CLIENT_ID=xxxxxxxx
+REDDIT_CLIENT_SECRET=xxxxxxxxxxxxxxxx
+REDDIT_USER_AGENT=FederatedProfiler/1.0
+```
+
+### 4. Configurer HuggingFace
+
+Créer un token HuggingFace, accepter la licence du modèle Mistral-7B, puis
+renseigner :
+
+```dotenv
+HUGGINGFACE_TOKEN=hf_xxxxxxxxx
+```
+
+### 5. Option A : lancer le pipeline en ligne de commande
+
+```powershell
+python scripts/run_pipeline.py --reddit votre_pseudo_reddit `
+  --linkedin "https://www.linkedin.com/in/votre-profil/" `
+  --amazon ""
+```
+
+Le profil n'est pas enregistré dans le registre du processus API. Cette option
+affiche uniquement le résumé du script.
+
+### 6. Option B : lancer le pipeline depuis l'API
+
+Démarrer l'API avec `.venv` actif :
+
+```powershell
+python -m uvicorn maha_these.layer5_api.main:app --host 127.0.0.1 --port 8000
+```
+
+Puis déclencher le pipeline :
+
+```powershell
+$body = @{
+  reddit_username = "votre_pseudo_reddit"
+  linkedin_url = ""
+  amazon_profile_url = ""
+} | ConvertTo-Json
+
+Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:8000/api/v1/crawl" `
+  -ContentType "application/json" -Body $body
+```
+
+L'API renvoie immédiatement un `job_id` et un `user_hash`. Le profil devient
+accessible lorsque l'entraînement est terminé :
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:8000/api/v1/profile/USER_HASH"
+```
+
+## Lancer les campagnes expérimentales
+
+Toutes les campagnes peuvent être lancées avec le runner unique.
+
+### Mode smoke, sans GPU
+
+```powershell
+python scripts/run_all_experiments.py --mode smoke --n-per-persona 2
+```
+
+### Mode réel, GPU disponible
+
+```powershell
+$env:HF_HUB_DISABLE_XET = "1"
+python scripts/run_all_experiments.py --mode real --n-per-persona 1 `
+  --only exp_01,exp_02 --epochs 1 --max-seq 128 --no-mlflow
+```
+
+### Toutes les campagnes pour une campagne de référence
+
+```powershell
+python scripts/run_all_experiments.py --mode real --n-per-persona 3 `
+  --epochs 3 --grad-accum 1 --max-seq 128 --no-mlflow --resume
+```
+
+Le runner utilise les données synthétiques reproductibles. Il ne collecte pas
+des comptes utilisateurs réels.
+
+### Générer les rapports et figures
+
+```powershell
+python scripts/summarize_results.py
+python scripts/make_figures.py
+```
+
+Les sorties sont écrites dans `reports/experiments/` et `reports/figures/`.
+
+## Tests
+
+### Tous les tests
+
+```powershell
+python -m pytest -q
+```
+
+### Tests ciblés
+
+```powershell
+python -m pytest tests/unit/test_api_endpoints.py -q
+python -m pytest tests/unit/test_session_buffer.py -q
+python -m pytest tests/unit/test_fedavg.py -q
+```
+
+### Qualité du code
+
+```powershell
+ruff check .
+black --check .
+```
+
+## Build du dashboard
+
+```powershell
+cd frontend
+npm install
+npm run build
+npm run preview
+cd ..
+```
+
+Le build de production est généré dans `frontend/dist/`.
+
+## Variables d'environnement
+
+Les variables principales sont documentées dans `.env.example`.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `REDDIT_CLIENT_ID` | vide | identifiant de l'application Reddit |
+| `REDDIT_CLIENT_SECRET` | vide | secret Reddit |
+| `REDDIT_USER_AGENT` | `FederatedProfiler/1.0` | identification PRAW |
+| `HUGGINGFACE_TOKEN` | vide | accès au modèle HuggingFace |
+| `CORS_ORIGINS` | localhost Vite | origines autorisées |
+| `PROFILE_STORE_BACKEND` | `memory` | `memory` ou `redis` |
+| `REDIS_URL` | `redis://localhost:6379/0` | connexion Redis |
+| `DEV_SEED_ON_START` | vide | nombre de profils injectés au démarrage |
+| `AMAZON_CATALOG_CATEGORY` | catégories mixtes | catalogue de recommandation |
+| `AMAZON_CATALOG_LIMIT` | `1500` | limite par catégorie |
+
+### Redis optionnel en RAM uniquement
+
+Redis partage les profils entre plusieurs processus, mais ne doit pas persister.
+
+```powershell
+redis-server --save "" --appendonly no
+$env:PROFILE_STORE_BACKEND = "redis"
+$env:REDIS_URL = "redis://localhost:6379/0"
+```
+
+## Dépannage
+
+### `No module named maha_these`
+
+Le package n'est pas installé ou le mauvais Python est utilisé.
+
+```powershell
+python -m pip install -e ".[dev]"
+python -c "import maha_these; print(maha_these.__file__)"
+```
+
+### `uvicorn` utilise un autre Python
+
+Utiliser l'exécutable du venv directement :
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn maha_these.layer5_api.main:app --host 127.0.0.1 --port 8000
+```
+
+### Le dashboard indique l'API déconnectée
+
+- vérifier que l'API tourne sur le port 8000
+- ouvrir http://127.0.0.1:8000/health
+- vérifier `CORS_ORIGINS` dans `.env`
+- redémarrer les deux processus après toute modification du `.env`
+
+### `npm` indique que `package.json` est introuvable
+
+Se placer dans `frontend/` :
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+### CUDA indisponible sous Windows
+
+Vérifier les pilotes NVIDIA et installer une compilation PyTorch compatible avec
+la carte :
+
+```powershell
+python -c "import torch; print(torch.__version__, torch.version.cuda)"
+python -c "import torch; print(torch.cuda.is_available())"
+```
+
+Sans GPU NVIDIA, utiliser le mode smoke, le mode CPU avec un petit modèle ou
+désactiver `load_in_4bit` dans `config/config.yaml`.
+
+### Erreur HuggingFace ou téléchargement interrompu
+
+```powershell
+$env:HF_HUB_DISABLE_XET = "1"
+$env:HUGGINGFACE_TOKEN = "hf_xxxxxxxxx"
+```
+
+Accepter aussi la licence du modèle sur HuggingFace avant le premier
+entraînement.
+
+### Port déjà utilisé
+
+API sur un autre port :
+
+```powershell
+python -m uvicorn maha_these.layer5_api.main:app --host 127.0.0.1 --port 8001
+```
+
+Dashboard sur un autre port :
+
+```powershell
+npx vite --host 127.0.0.1 --port 5174
+```
+
+Il faut alors mettre à jour les origines CORS si nécessaire.
+
+## Documentation associée
+
+- `ETAT_DU_PROJET.md` : état réel des modules et travaux restants.
+- `RUNBOOK.md` : exécution détaillée du pipeline GPU.
+- `CAHIER_DES_CHARGES.md` : traçabilité du cahier des charges.
+- `REDACTION.md` : plan de rédaction de la thèse.
+- `frontend/README.md` : documentation détaillée du dashboard.
+- `CHANGELOG.md` : historique des modifications.
